@@ -31,6 +31,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
     private const string UnsupportedToolResultContent = "[unsupported content omitted — not supported in this provider's tool-result format]";
 
     private readonly ChatCompletionHttpClient _client;
+    private readonly ReasoningEffortNegotiation _reasoningEffort = new();
 
     public ChatCompletionMessageGenerator(string apiKey)
         : this(new OpenAIConfig { ApiKey = apiKey })
@@ -68,6 +69,65 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         GC.SuppressFinalize(this);
     }
 
+    /// <summary>
+    /// Posts the request; when the server refuses the shape of <c>reasoning_effort</c> (<see cref="ReasoningEffortNegotiation"/>)
+    /// posts it once more in the shape it asked for. What is already known about the model is applied first.
+    /// </summary>
+    private async Task<ChatCompletionResponse> PostNegotiatedAsync(
+        ChatCompletionRequest request,
+        IDictionary<string, string>? headers,
+        List<MessageWarning> warnings,
+        CancellationToken cancellationToken)
+    {
+        _reasoningEffort.Apply(request);
+        try
+        {
+            return await _client.PostAsync(request, headers, cancellationToken);
+        }
+        catch (Exception ex) when (_reasoningEffort.TryAdapt(request, ex, warnings))
+        {
+            return await _client.PostAsync(request, headers, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// The streaming counterpart: a refusal arrives as the response starts, before any chunk, so the same single retry applies
+    /// to the first read - never once a chunk has been handed on.
+    /// </summary>
+    private async IAsyncEnumerable<StreamingChatCompletionResponse> PostStreamingNegotiatedAsync(
+        ChatCompletionRequest request,
+        IDictionary<string, string>? headers,
+        List<MessageWarning> warnings,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        _reasoningEffort.Apply(request);
+        var chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        try
+        {
+            bool more;
+            try
+            {
+                more = await chunks.MoveNextAsync();
+            }
+            catch (Exception ex) when (_reasoningEffort.TryAdapt(request, ex, warnings))
+            {
+                await chunks.DisposeAsync();
+                chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);
+                more = await chunks.MoveNextAsync();
+            }
+
+            while (more)
+            {
+                yield return chunks.Current;
+                more = await chunks.MoveNextAsync();
+            }
+        }
+        finally
+        {
+            await chunks.DisposeAsync();
+        }
+    }
+
     /// <inheritdoc />
     public async Task<MessageResponse> GenerateMessageAsync(
         MessageGenerationRequest request,
@@ -75,7 +135,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
     {
         var warnings = new List<MessageWarning>();
         var req = BuildRequest(request, TokenLimitParameter, CarryImageToolResultsAsUserMessage, InstructionsPlacement, StripNullFromSchemaTypeLists, warnings);
-        var res = await _client.PostAsync(req, request.Headers, cancellationToken);
+        var res = await PostNegotiatedAsync(req, request.Headers, warnings, cancellationToken);
         var choice = res.Choices?.FirstOrDefault();
         var content = new List<MessageContent>();
 
@@ -163,7 +223,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
 
         var finished = false;
         var ended = false;
-        await foreach (var chunk in _client.PostStreamingAsync(req, request.Headers, cancellationToken))
+        await foreach (var chunk in PostStreamingNegotiatedAsync(req, request.Headers, warnings, cancellationToken))
         {
             if (!begun)
             {

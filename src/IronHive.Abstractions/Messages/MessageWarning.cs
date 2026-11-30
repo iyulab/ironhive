@@ -18,6 +18,13 @@ public sealed record MessageWarning(string Code, string Message)
         MessageWarningCodes.ThinkingNotApplied,
         $"ThinkingEffort was requested but thinking was not applied: MaxTokens ({(maxTokens is { } max ? max.ToString(System.Globalization.CultureInfo.InvariantCulture) : "unset")}) leaves less than the " +
         $"provider's minimum thinking budget of {minimumBudget} tokens once room for the answer is kept. Raise MaxTokens to get thinking.");
+
+    /// <summary>
+    /// 서버가 <c>reasoning_effort</c> 를 있는 그대로 받지 않아(400) 요청을 서버가 말한 모양으로 한 번 다시 보냈고, 같은 엔드포인트·모델의
+    /// 이후 호출도 그 모양으로 보냄을 알립니다. 알림은 그것을 배운 호출의 응답에만 한 번 실립니다.
+    /// </summary>
+    /// <param name="adaptation">무엇을 바꿔 보냈는지(영문 한 문장).</param>
+    public static MessageWarning ReasoningEffortAdapted(string adaptation) => new(MessageWarningCodes.ReasoningEffortAdapted, adaptation);
 }
 
 /// <summary><see cref="MessageWarning.Code"/> 값.</summary>
@@ -25,4 +32,7 @@ public static class MessageWarningCodes
 {
     /// <summary>요청한 사고 설정을 적용하지 못했습니다 — <see cref="MessageWarning.ThinkingNotApplied"/>.</summary>
     public const string ThinkingNotApplied = "thinking_not_applied";
+
+    /// <summary>서버의 400 에 맞춰 <c>reasoning_effort</c> 모양을 바꿔 다시 보냈습니다 — <see cref="MessageWarning.ReasoningEffortAdapted"/>.</summary>
+    public const string ReasoningEffortAdapted = "reasoning_effort_adapted";
 }
