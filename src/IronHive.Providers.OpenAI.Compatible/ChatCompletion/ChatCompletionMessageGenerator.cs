@@ -84,7 +84,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         {
             return await _client.PostAsync(request, headers, cancellationToken);
         }
-        catch (Exception ex) when (_reasoningEffort.TryAdapt(request, ex, warnings))
+        catch (ProviderHttpException ex) when (_reasoningEffort.TryAdapt(request, ex, warnings))
         {
             return await _client.PostAsync(request, headers, cancellationToken);
         }
@@ -109,7 +109,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
             {
                 more = await chunks.MoveNextAsync();
             }
-            catch (Exception ex) when (_reasoningEffort.TryAdapt(request, ex, warnings))
+            catch (ProviderHttpException ex) when (_reasoningEffort.TryAdapt(request, ex, warnings))
             {
                 await chunks.DisposeAsync();
                 chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);

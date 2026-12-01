@@ -3,6 +3,11 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## Unreleased
+
+### Changed
+- **The `reasoning_effort` retry catches only the provider's HTTP failure type.** No behaviour change: other exceptions, a cancellation included, were never retried; the catch now says so in its type.
+
 ## 0.81.0 — 2026-12-01
 
 ### Added
