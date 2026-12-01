@@ -8,6 +8,9 @@ changes are expected and used freely for structural correctness.
 ### Added
 - **The Chat Completions adapter negotiates `reasoning_effort` against a server's 400, so a caller no longer wraps the client for it.** A server that takes no `reasoning_effort` (`Unsupported parameter`, also when the caller sent `None`) is sent the request once more without it; a reasoning model that refuses a tool-carrying call unless reasoning is off (`function tools with reasoning effort are not supported ... set reasoning effort to none`) is sent that call once more with `reasoning_effort: none` - also when the caller sent no reasoning field. What the server asked for is remembered per endpoint and model, so later calls go out in that shape at once (a call without tools keeps the caller's reasoning), and the response of the call that learned it carries one `reasoning_effort_adapted` warning (`MessageWarningCodes.ReasoningEffortAdapted`; on a stream, the done frame). A refused *value* is not negotiated, a stream that has begun is not retried, and only one more try is made. Applies to `OpenAICompatibleMessageGenerator` (OpenAI-compatible and GPUStack) and `ChatCompletionMessageGenerator`.
 
+### Dependencies
+- Re-pinned third-party packages: `Anthropic` 13.11.0 -> 13.15.0, `JsonSchema.Net` 9.7.0 -> 9.7.1, `Microsoft.OpenApi` 3.11.0 -> 3.11.1, `Microsoft.OpenApi.YamlReader` 3.11.0 -> 3.11.1.
+
 ## 0.80.0 — 2026-11-26
 
 ### Added
