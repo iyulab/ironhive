@@ -10,6 +10,7 @@ changes are expected and used freely for structural correctness.
 
 ### Dependencies
 - Re-pinned third-party packages: `Anthropic` 13.11.0 -> 13.15.0, `JsonSchema.Net` 9.7.0 -> 9.7.1, `Microsoft.OpenApi` 3.11.0 -> 3.11.1, `Microsoft.OpenApi.YamlReader` 3.11.0 -> 3.11.1.
+- **The `Microsoft.Extensions.*` 11 line.** Re-pinned `Microsoft.Extensions.AI.Abstractions` 10.11.0 -> 11.0.0, `Microsoft.Extensions.DependencyInjection` 10.0.14 -> 11.0.0, `Microsoft.Extensions.DependencyInjection.Abstractions` 10.0.14 -> 11.0.0, `Microsoft.Extensions.Resilience` 10.11.0 -> 11.0.0. The packages keep their `net10.0` target; on a .NET 10 runtime an app now loads the 11.0 builds of `System.Text.Json`, `System.Diagnostics.DiagnosticSource` and the other packages these depend on, app-local over the runtime's own.
 
 ## 0.80.0 — 2026-11-26
 
