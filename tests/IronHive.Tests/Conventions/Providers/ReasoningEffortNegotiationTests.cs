@@ -140,11 +140,11 @@ public class ReasoningEffortNegotiationTests
     }
 
     [Fact]
-    public async Task A_refused_value_is_not_answered_by_dropping_the_parameter()
+    public async Task A_refused_value_with_no_readable_list_is_not_answered_by_dropping_the_parameter()
     {
-        // «Unsupported value ... Supported values are» is the server naming the values it takes: running the model at its
-        // default effort instead would not be the effort the caller asked for.
-        var server = new Server(_ => Refuse("""{"error":{"message":"Unsupported value: 'xhigh' is not supported for reasoning_effort with this model. Supported values are: 'low', 'medium', 'high'.","type":"invalid_request_error","param":"reasoning_effort","code":"unsupported_value"}}"""));
+        // A refused value is not a refused parameter: running the model at its default effort instead would not be the effort the
+        // caller asked for. With no list of the values the server takes, there is nothing to move to, so the 400 surfaces.
+        var server = new Server(_ => Refuse("""{"error":{"message":"Unsupported value: 'xhigh' is not supported for reasoning_effort with this model.","type":"invalid_request_error","param":"reasoning_effort","code":"unsupported_value"}}"""));
         using var generator = Generator(server);
 
         var act = () => generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.XHigh), Ct);
