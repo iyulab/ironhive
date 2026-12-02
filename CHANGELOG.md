@@ -6,6 +6,7 @@ changes are expected and used freely for structural correctness.
 ## Unreleased
 
 ### Changed
+- **Breaking by observation: the Chat Completions adapter moves a `reasoning_effort` value the server refuses to the nearest value it lists, instead of throwing.** A server that answers 400 `Unsupported value ... Supported values are: 'low', 'medium', 'high'` (for example a model that takes no `none`) used to surface a `ProviderHttpException` for a call that asked `ReasoningEffort.None`; the call is now sent once more with the listed value nearest to the one asked for (a tie goes to the lower one: `none` -> `low`, an unlisted `xhigh` -> `high`), remembered per endpoint, model and asked value, with one `reasoning_effort_adapted` warning on the call that learned it (on a stream, the done frame). A refusal that lists nothing readable (only quoted words are read), or that lists the value the call already asked for, still surfaces as before, and the field is never dropped for a refused value. Migration: a caller that caught the exception to retry with a lower effort can drop that retry; a caller that wants the error rather than the move asks for a value the server lists.
 - **The `reasoning_effort` retry catches only the provider's HTTP failure type.** No behaviour change: other exceptions, a cancellation included, were never retried; the catch now says so in its type.
 
 ## 0.81.0 — 2026-12-01

@@ -125,6 +125,137 @@ public class ReasoningEffortNegotiationTests
         frames.OfType<StreamingMessageDoneResponse>().Should().ContainSingle();
     }
 
+    // ---- the server refuses the value and lists the ones it takes ----
+
+    private const string NoneNotSupported = """{"error":{"message":"Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', and 'high'.","type":"invalid_request_error","param":"reasoning_effort","code":"unsupported_value"}}""";
+
+    // A server that takes only the listed values and refuses any other, naming them as the server of the report does.
+    private static Server TakingOnly(string listed, params string[] taken) =>
+        new(body => body["reasoning_effort"] is { } value && !taken.Contains(value.GetValue<string>()) ? Refuse(listed) : Respond(Ok));
+
+    private static string ValueRefusal(string takes) =>
+        "{\"error\":{\"message\":\"Unsupported value: 'reasoning_effort' is not supported for this model. Supported values are: " + takes + ".\",\"type\":\"invalid_request_error\",\"param\":\"reasoning_effort\",\"code\":\"unsupported_value\"}}";
+
+    [Fact]
+    public async Task A_refused_none_is_sent_again_with_the_lowest_value_the_server_takes()
+    {
+        var server = TakingOnly(NoneNotSupported, "low", "medium", "high");
+        using var generator = Generator(server);
+
+        var response = await generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.None), Ct);
+
+        server.Bodies.Should().HaveCount(2);
+        server.Bodies[0]["reasoning_effort"]!.GetValue<string>().Should().Be("none", "the first try is the caller's request");
+        server.Bodies[1]["reasoning_effort"]!.GetValue<string>().Should().Be("low");
+        response.Warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.ReasoningEffortAdapted);
+    }
+
+    [Fact]
+    public async Task The_value_the_server_took_instead_is_remembered_and_other_values_are_left_alone()
+    {
+        var server = TakingOnly(NoneNotSupported, "low", "medium", "high");
+        using var generator = Generator(server);
+        await generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.None), Ct);
+        server.Bodies.Clear();
+
+        var again = await generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.None), Ct);
+        var other = await generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.High), Ct);
+
+        server.Bodies.Select(b => b["reasoning_effort"]?.GetValue<string>()).Should().Equal(
+            ["low", "high"],
+            "a call that asks for none no longer pays the refusal, and a value the server takes is the caller's");
+        again.Warnings.Should().BeNull("the lesson was reported by the call that learned it");
+        other.Warnings.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(MessageThinkingEffort.Minimal, "low")] // below the list: the lowest
+    [InlineData(MessageThinkingEffort.XHigh, "high")] // above the list: the highest
+    public async Task A_value_outside_the_list_is_moved_to_the_end_of_the_list_it_is_nearest_to(MessageThinkingEffort asked, string expected)
+    {
+        var server = TakingOnly(ValueRefusal("'low', 'medium', 'high'"), "low", "medium", "high");
+        using var generator = Generator(server);
+
+        await generator.GenerateMessageAsync(Request(effort: asked), Ct);
+
+        server.Bodies.Should().HaveCount(2);
+        server.Bodies[1]["reasoning_effort"]!.GetValue<string>().Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task A_value_between_two_listed_ones_goes_to_the_lower_when_both_are_as_near()
+    {
+        var server = TakingOnly(ValueRefusal("'low', 'high'"), "low", "high");
+        using var generator = Generator(server);
+
+        await generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.Medium), Ct);
+
+        server.Bodies[1]["reasoning_effort"]!.GetValue<string>().Should().Be("low");
+    }
+
+    [Fact]
+    public async Task A_list_in_double_quotes_inside_the_JSON_body_is_read()
+    {
+        var server = TakingOnly(ValueRefusal("\\\"medium\\\", \\\"high\\\""), "medium", "high");
+        using var generator = Generator(server);
+
+        await generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.None), Ct);
+
+        server.Bodies[1]["reasoning_effort"]!.GetValue<string>().Should().Be("medium");
+    }
+
+    [Fact]
+    public async Task Streaming_a_refused_value_before_the_first_chunk_is_retried_with_the_nearest_listed_one()
+    {
+        var server = new Server(body => body["reasoning_effort"]?.GetValue<string>() == "none" ? Refuse(NoneNotSupported) : Respond(Ok, OkStream));
+        using var generator = Generator(server);
+
+        var frames = new List<StreamingMessageResponse>();
+        await foreach (var frame in generator.GenerateStreamingMessageAsync(Request(effort: MessageThinkingEffort.None), Ct))
+            frames.Add(frame);
+
+        server.Bodies.Should().HaveCount(2);
+        server.Bodies[1]["reasoning_effort"]!.GetValue<string>().Should().Be("low");
+        frames.OfType<StreamingMessageDoneResponse>().Single().Warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.ReasoningEffortAdapted);
+    }
+
+    [Fact]
+    public async Task A_list_that_names_no_effort_level_is_not_answered()
+    {
+        var server = new Server(_ => Refuse(ValueRefusal("'auto', 'default'")));
+        using var generator = Generator(server);
+
+        var act = () => generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.None), Ct);
+
+        await act.Should().ThrowAsync<ProviderHttpException>();
+        server.Bodies.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_refusal_of_a_value_that_is_in_its_own_list_is_not_retried()
+    {
+        // The request already asks for a listed value: a second try would fail the same way.
+        var server = new Server(_ => Refuse(ValueRefusal("'low', 'medium'")));
+        using var generator = Generator(server);
+
+        var act = () => generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.Low), Ct);
+
+        await act.Should().ThrowAsync<ProviderHttpException>();
+        server.Bodies.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Only_one_more_try_is_made_when_the_server_still_refuses_the_nearest_value()
+    {
+        var server = new Server(_ => Refuse(NoneNotSupported));
+        using var generator = Generator(server);
+
+        var act = () => generator.GenerateMessageAsync(Request(effort: MessageThinkingEffort.None), Ct);
+
+        await act.Should().ThrowAsync<ProviderHttpException>();
+        server.Bodies.Should().HaveCount(2);
+    }
+
     // ---- what is not negotiated ----
 
     [Fact]
