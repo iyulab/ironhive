@@ -80,9 +80,11 @@ public class OpenAICompatibleConfigTests
     {
         var current = "key-1";
         var config = new OpenAICompatibleConfig { ApiKeyResolver = () => current };
-        config.ToOpenAI().ApiKey.Should().Be("key-1");
+        var converted = config.ToOpenAI();
+        converted.ApiKey.Should().BeEmpty("the fallback is the configured key, never an answer the resolver gave");
+        converted.ApiKeyResolver!().Should().Be("key-1");
 
         current = "key-2";
-        config.ToOpenAI().ApiKey.Should().Be("key-2");
+        converted.ApiKeyResolver!().Should().Be("key-2");
     }
 }

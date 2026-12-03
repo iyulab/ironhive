@@ -59,7 +59,8 @@ public class GpuStackConfigTests
     {
         var config = new GpuStackConfig { ApiKey = "static", ApiKeyResolver = () => "dynamic" };
         var openAI = config.ToOpenAI();
-        openAI.ApiKey.Should().Be("dynamic");
+        openAI.ApiKeyResolver!().Should().Be("dynamic");
+        openAI.ApiKey.Should().Be("static", "the configured key stays the fallback");
     }
 
     [Fact]
@@ -69,7 +70,7 @@ public class GpuStackConfigTests
         config.ToOpenAI().ApiKey.Should().Be("static");
 
         config.ApiKeyResolver = () => "rotated";
-        config.ToOpenAI().ApiKey.Should().Be("rotated");
+        config.ToOpenAI().ApiKeyResolver!().Should().Be("rotated");
     }
 
     [Fact]
@@ -87,10 +88,11 @@ public class GpuStackConfigTests
     {
         var current = "key-1";
         var config = new GpuStackConfig { ApiKeyResolver = () => current };
-        config.ToOpenAI().ApiKey.Should().Be("key-1");
+        var openAI = config.ToOpenAI();
+        openAI.ApiKeyResolver!().Should().Be("key-1");
 
         current = "key-2";
-        config.ToOpenAI().ApiKey.Should().Be("key-2");
+        openAI.ApiKeyResolver!().Should().Be("key-2");
     }
 
     [Fact]
@@ -174,10 +176,10 @@ public class GpuStackConfigTests
         var config = new GpuStackConfig { ApiKeyResolver = () => current };
         var compatible = config.ToOpenAICompatible();
 
-        compatible.ToOpenAI().ApiKey.Should().Be("key-1");
+        compatible.ToOpenAI().ApiKeyResolver!().Should().Be("key-1");
 
         current = "key-2";
-        compatible.ToOpenAI().ApiKey.Should().Be("key-2");
+        compatible.ToOpenAI().ApiKeyResolver!().Should().Be("key-2");
     }
 
     [Fact]
@@ -202,7 +204,7 @@ public class GpuStackConfigTests
 
         compatible.Path.Should().Be("/v1/", "GPUStack documents its OpenAI-compatible surface at the standard /v1/");
         compatible.BaseUrl.Should().Be("http://10.0.0.5:8080", "the resolver's answer is baked in as the static fallback");
-        compatible.ApiKey.Should().Be("rotated");
+        compatible.ApiKey.Should().Be("static", "the configured key is the fallback, not the resolver's first answer");
         compatible.BaseUrlResolver.Should().BeSameAs(baseUrl, "rotation keeps working because the delegate is reused, not re-wrapped");
         compatible.ApiKeyResolver.Should().BeSameAs(apiKey);
         compatible.ConnectTimeout.Should().Be(TimeSpan.FromSeconds(7));
