@@ -3,11 +3,16 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
-## 0.82.0 — 2026-12-04
+## Unreleased
+
+### Added
+- **A declared provider can take its key from a source asked on every request.** `ProviderClientFactory.Create(declaration, modelId, keySource)` and `CreateGenerator(...)` are for a credential that expires and is refreshed elsewhere. The source is the whole credential decision: no answer fails the creation or the request with an `InvalidOperationException` naming the provider, and nothing is sent - not an earlier key, not an unauthenticated request. A declaration that also sets `ApiKey`, or a key header its wire writes only once (a gateway header on the Anthropic wire, a header other than `x-goog-api-key` on Gemini), is refused. Without a source nothing changes.
 
 ### Fixed
 - **Breaking by observation: `ApiKeyResolver` on an OpenAI-compatible or GPUStack config reaches the model-listing, embedding, rerank, image and audio clients.** `ToOpenAI()` kept only the resolver's first answer, so everything but chat sent that key for as long as the process lived. The converted config now carries the resolver, and its `ApiKey` is the configured one: a blank answer falls back to it, never to an earlier answer (GPUStack chat did the same with the first answer, and no longer does). A config that also sets `BaseUrlResolver` converts to a config holding the address of that moment: its clients ask for the key while the settings still answer that address, and send the key read with it once they have moved - a key for the new server never goes to the old one. Only chat follows a new address. Migration: read the key from `ApiKeyResolver` rather than from a converted config's `ApiKey`; code that sets its own `HttpClient` on a converted config that carries a resolver is refused for the SDK-based clients (as setting both on `OpenAIConfig` always was) - set `ApiKeyResolver = null` on the converted config to keep a fixed key.
 - **A rotated key no longer rebuilds the Chat Completions client.** `OpenAICompatibleMessageGenerator` built a new HTTP client (and left the old one undisposed) whenever the resolver's answer changed; the client now asks the resolver itself and keeps its connections, and a new client is built only when `BaseUrlResolver` answers a new address.
+
+## 0.82.0 — 2026-12-04
 
 ### Changed
 - **Breaking by observation: the Chat Completions adapter moves a `reasoning_effort` value the server refuses to the nearest value it lists, instead of throwing.** A server that answers 400 `Unsupported value ... Supported values are: 'low', 'medium', 'high'` (for example a model that takes no `none`) used to surface a `ProviderHttpException` for a call that asked `ReasoningEffort.None`; the call is now sent once more with the listed value nearest to the one asked for (a tie goes to the lower one: `none` -> `low`, an unlisted `xhigh` -> `high`), remembered per endpoint, model and asked value, with one `reasoning_effort_adapted` warning on the call that learned it (on a stream, the done frame). A refusal that lists nothing readable (only quoted words are read), or that lists the value the call already asked for, still surfaces as before, and the field is never dropped for a refused value. Migration: a caller that caught the exception to retry with a lower effort can drop that retry; a caller that wants the error rather than the move asks for a value the server lists.

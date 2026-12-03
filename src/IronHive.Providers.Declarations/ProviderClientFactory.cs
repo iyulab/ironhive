@@ -30,11 +30,43 @@ public static class ProviderClientFactory
     }
 
     /// <summary>
+    /// <see cref="Create(ProviderDeclaration, string)"/> for a key that is asked for on every request - a credential that
+    /// expires and is refreshed by something else.
+    /// </summary>
+    /// <param name="declaration">The declaration; its <see cref="ProviderDeclaration.ApiKey"/> must be unset.</param>
+    /// <param name="modelId">The model the client answers with.</param>
+    /// <param name="keySource">
+    /// Answers the key. It is asked when the client is created and again for every request, possibly from several requests at
+    /// once, so it should be cheap. It is the whole credential decision: when it answers null or blank, the creation or the
+    /// request fails and nothing is sent - not an earlier key, not an unauthenticated request. An exception it throws
+    /// reaches the caller the same way.
+    /// </param>
+    /// <exception cref="ArgumentException">As <see cref="Create(ProviderDeclaration, string)"/>; also a declaration that carries a key too,
+    /// or a key header its wire can only fill once.</exception>
+    /// <exception cref="InvalidOperationException">The source has no value (at creation, or later from a request).</exception>
+    public static IChatClient Create(ProviderDeclaration declaration, string modelId, Func<string?> keySource)
+    {
+        var generator = CreateGenerator(declaration, modelId, keySource);
+        return generator.AsChatClient(modelId, declaration.Id);
+    }
+
+    /// <summary>
     /// Creates the <see cref="IMessageGenerator"/> for <paramref name="modelId"/> of <paramref name="declaration"/> - for a
     /// host that drives IronHive's own message surface rather than <see cref="IChatClient"/>. The caller disposes it.
     /// </summary>
     /// <exception cref="ArgumentException">A setting of the declaration is blank, malformed, or not something its wire can carry; the message names the setting.</exception>
-    public static IMessageGenerator CreateGenerator(ProviderDeclaration declaration, string modelId)
+    public static IMessageGenerator CreateGenerator(ProviderDeclaration declaration, string modelId) =>
+        Build(declaration, modelId, keySource: null);
+
+    /// <summary><see cref="Create(ProviderDeclaration, string, Func{string?})"/> as an <see cref="IMessageGenerator"/>. The caller disposes it.</summary>
+    /// <inheritdoc cref="Create(ProviderDeclaration, string, Func{string?})"/>
+    public static IMessageGenerator CreateGenerator(ProviderDeclaration declaration, string modelId, Func<string?> keySource)
+    {
+        ArgumentNullException.ThrowIfNull(keySource);
+        return Build(declaration, modelId, keySource);
+    }
+
+    private static IMessageGenerator Build(ProviderDeclaration declaration, string modelId, Func<string?>? keySource)
     {
         ArgumentNullException.ThrowIfNull(declaration);
         if (string.IsNullOrWhiteSpace(modelId))
@@ -52,7 +84,14 @@ public static class ProviderClientFactory
         var baseUrl = NormalizeBaseUrl(model?.BaseUrl ?? declaration.BaseUrl, who, model?.BaseUrl is null ? nameof(ProviderDeclaration.BaseUrl) : $"Models['{modelId}'].BaseUrl");
         var settings = ResolveSettings(declaration, model, modelId, wire, who);
         var placement = ResolvePlacement(declaration, who);
-        var key = string.IsNullOrWhiteSpace(declaration.ApiKey) ? null : declaration.ApiKey;
+        var declaredKey = string.IsNullOrWhiteSpace(declaration.ApiKey) ? null : declaration.ApiKey;
+        if (keySource is not null && declaredKey is not null)
+            throw new ArgumentException(
+                $"{who}: both {nameof(ProviderDeclaration.ApiKey)} and a key source are set; set one.", nameof(declaration));
+        var source = keySource is null ? null : Answering(keySource, who);
+        // Asked once now, on every wire: a source that has nothing fails the creation, not only the first request.
+        _ = source?.Invoke();
+        var key = new DeclaredKey(declaredKey, source);
         var headers = declaration.Headers is { Count: > 0 } declared ? new Dictionary<string, string>(declared, StringComparer.OrdinalIgnoreCase) : null;
 
         return wire switch
@@ -66,14 +105,15 @@ public static class ProviderClientFactory
     }
 
     private static OpenAICompatibleMessageGenerator CreateChatCompletions(
-        string baseUrl, string? key, CredentialPlacement? placement, Dictionary<string, string>? headers, ResolvedSettings settings)
+        string baseUrl, DeclaredKey key, CredentialPlacement? placement, Dictionary<string, string>? headers, ResolvedSettings settings)
     {
         var config = new OpenAICompatibleConfig
         {
             BaseUrl = baseUrl,
             // The declared base URL is the whole endpoint, version segment included; the adapter's own "/v1" is not appended.
             Path = string.Empty,
-            ApiKey = key,
+            ApiKey = key.Value,
+            ApiKeyResolver = key.Source,
             ApiKeyPlacement = placement ?? CredentialPlacement.Bearer,
             Headers = headers,
         };
@@ -88,12 +128,13 @@ public static class ProviderClientFactory
     }
 
     private static OpenAIMessageGenerator CreateResponses(
-        string baseUrl, string? key, CredentialPlacement? placement, Dictionary<string, string>? headers, ResolvedSettings settings)
+        string baseUrl, DeclaredKey key, CredentialPlacement? placement, Dictionary<string, string>? headers, ResolvedSettings settings)
     {
         var config = new OpenAIConfig
         {
             BaseUrl = baseUrl,
-            ApiKey = key ?? string.Empty,
+            ApiKey = key.Value ?? string.Empty,
+            ApiKeyResolver = key.Source,
             ApiKeyPlacement = placement ?? CredentialPlacement.Bearer,
             Headers = headers,
             MaxRetries = settings.MaxRetries,
@@ -107,7 +148,7 @@ public static class ProviderClientFactory
     // Anthropic: the vendor SDK (13.x) owns the credential slot and writes the key as "Authorization: Bearer <key>" - that is
     // the wire's own placement, so it needs no more than ApiKey. The extra-headers slot refuses Authorization and x-api-key,
     // so those two cannot carry a key any other way: a gateway's own header does, anything else is refused.
-    private static AnthropicMessageGenerator CreateAnthropic(string baseUrl, string? key, CredentialPlacement? placement, Dictionary<string, string>? headers, ResolvedSettings settings, string who)
+    private static AnthropicMessageGenerator CreateAnthropic(string baseUrl, DeclaredKey key, CredentialPlacement? placement, Dictionary<string, string>? headers, ResolvedSettings settings, string who)
     {
         // The declaration is the whole credential decision: a vendor SDK left with an empty credential slot fills it from the
         // machine (ANTHROPIC_API_KEY, the Anthropic profile) and would send a person's own key to the declared address. The
@@ -122,20 +163,20 @@ public static class ProviderClientFactory
         if (settings.ConnectTimeout is { } connect) config.ConnectTimeout = connect;
         if (settings.Timeout is { } timeout) config.Timeout = timeout;
         if (settings.StreamIdleTimeout is { } idle) config.StreamIdleTimeout = idle;
-        if (key is null)
+        if (!key.IsSet)
             return new AnthropicMessageGenerator(config);
 
         if (placement is null || (placement.UsesAuthorizationHeader && string.Equals(placement.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase)))
         {
-            config.ApiKey = key;
-            config.ApiKeyResolver = null;
+            config.ApiKey = key.Value;
+            config.ApiKeyResolver = key.Source;
         }
         else if (placement.UsesAuthorizationHeader || SameHeader(placement.Header, AnthropicVendorKeyHeader))
             throw new ArgumentException(
                 $"{who}: the key cannot be sent as '{placement}' on the Anthropic wire; the vendor SDK sends it as 'Authorization: Bearer'. " +
                 "Leave KeyHeader unset for that, or name a header of the gateway's own.");
         else
-            config.Headers = WithKeyHeader(headers, placement, key, who);
+            config.Headers = WithKeyHeader(headers, placement, key.Fixed(placement, who), who);
 
         return new AnthropicMessageGenerator(config);
     }
@@ -143,26 +184,46 @@ public static class ProviderClientFactory
     // Gemini: the key is the SDK's ApiKey (x-goog-api-key), and the SDK will not build a client without one. A gateway's own
     // header therefore carries the key in addition to x-goog-api-key, not instead of it. Authorization is refused by the
     // extra-headers slot, so it is not a placement this wire can send.
-    private static GoogleAIMessageGenerator CreateGoogle(string baseUrl, string? key, CredentialPlacement? placement, Dictionary<string, string>? headers, ResolvedSettings settings, string who)
+    private static GoogleAIMessageGenerator CreateGoogle(string baseUrl, DeclaredKey key, CredentialPlacement? placement, Dictionary<string, string>? headers, ResolvedSettings settings, string who)
     {
         var config = new GoogleAIConfig
         {
             HttpOptions = new Google.GenAI.Types.HttpOptions { BaseUrl = baseUrl },
             Headers = headers,
-            ApiKey = key,
+            ApiKey = key.Value,
             // No declared key: the SDK would read GOOGLE_API_KEY / GEMINI_API_KEY and send the machine's key to the declared address.
-            ApiKeyResolver = key is null ? NoVendorCredential : null,
+            ApiKeyResolver = key.IsSet ? key.Source : NoVendorCredential,
         };
         if (settings.ConnectTimeout is { } connect) config.ConnectTimeout = connect;
         if (settings.Timeout is { } timeout) config.Timeout = timeout;
         if (settings.StreamIdleTimeout is { } idle) config.StreamIdleTimeout = idle;
-        if (key is not null && placement is not null && !(SameHeader(placement.Header, GoogleKeyHeader) && placement.Scheme is null))
-            config.Headers = WithKeyHeader(headers, placement, key, who);
+        if (key.IsSet && placement is not null && !(SameHeader(placement.Header, GoogleKeyHeader) && placement.Scheme is null))
+            config.Headers = WithKeyHeader(headers, placement, key.Fixed(placement, who), who);
 
         return new GoogleAIMessageGenerator(config);
     }
 
     private static string? NoVendorCredential() => null;
+
+    // Every wire reads a blank answer as "use the static key, else send no key". A source is the whole credential decision,
+    // so its blank answer stops here instead.
+    private static Func<string?> Answering(Func<string?> keySource, string who) => () =>
+        keySource() is { } value && !string.IsNullOrWhiteSpace(value)
+            ? value
+            : throw new InvalidOperationException($"{who}: the key source returned no value.");
+
+    // The declared key as a wire config takes it: the declared string, or the source asked per request.
+    private readonly record struct DeclaredKey(string? Value, Func<string?>? Source)
+    {
+        public bool IsSet => Value is not null || Source is not null;
+
+        // For a place that is written once, when the client is built.
+        public string Fixed(CredentialPlacement placement, string who) => Source is null
+            ? Value!
+            : throw new ArgumentException(
+                $"{who}: the key cannot be sent as '{placement}' on this wire from a key source: that header is written once, " +
+                "so it would keep the first key. Leave KeyHeader unset, or declare the key itself.");
+    }
 
     // The model's value replaces the provider's per property; a setting the effective wire has no home for is refused by name,
     // like an unsendable key header, rather than dropped.

@@ -723,7 +723,11 @@ IChatClient client = ProviderClientFactory.Create(declaration, "llama-3.3");
   Chat Completions 어댑터는 요청을 한 번만 보내고 Gemini 어댑터에는 이 설정이 없다), `InstructionsPlacement` · `TokenLimitParameter` · `CarryImageToolResultsAsUserMessage`(Chat Completions 만).
   비운 항목(`null`)은 어댑터 기본값이므로 `Settings` 가 없는 기존 선언은 그대로다. `Models[id].Settings` 는 항목 단위로 provider 의 값을 덮어쓴다(채팅 템플릿·추론 속도는 모델마다 다르다).
   와이어가 실을 수 없는 항목과 0 이하의 시간·음수 재시도는 조용히 버려지지 않고 provider 이름과 항목 경로(`Settings.X` · `Models['id'].Settings.X`)를 단 `ArgumentException` 이다. 열거형은 이름으로, 시간은 `hh:mm:ss` 로 직렬화된다.
-- 저장소·UI·같은 id 의 선언이 여럿일 때 무엇이 이기는가는 호스트의 몫이다. 키 회전이 필요하면 팩토리 대신 각 config 의 `ApiKeyResolver` 를 쓴다.
+- 저장소·UI·같은 id 의 선언이 여럿일 때 무엇이 이기는가는 호스트의 몫이다.
+- **만료되고 갱신되는 키**: `ApiKey` 를 비우고 팩토리에 키 소스를 넘긴다 — `ProviderClientFactory.Create(declaration, model, () => ReadToken())`
+  (`CreateGenerator` 도 같다). 클라이언트를 만들 때 한 번, 그 뒤 **요청마다** 불린다(동시에 불릴 수 있으니 싸게). 소스가 유일한 자격이다: null/빈 값이면
+  생성 또는 그 요청이 provider 이름을 단 `InvalidOperationException` 으로 실패하고 아무것도 나가지 않는다 — 이전 키로도, 키 없이도.
+  `ApiKey` 와 함께 주거나, 키 헤더가 클라이언트를 만들 때 한 번만 쓰이는 조합(Anthropic 의 게이트웨이 헤더, Gemini 의 `x-goog-api-key` 가 아닌 헤더)은 `ArgumentException` 이다.
 
 ---
 

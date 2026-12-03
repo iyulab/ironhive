@@ -12,9 +12,9 @@ namespace IronHive.Providers.Declarations;
 /// declaration and the setting).
 /// </para>
 /// <para>
-/// The key is a plain string here. A host that keeps keys in a secret store resolves the key into <see cref="ApiKey"/>
-/// when it builds the declaration for a call, or builds the provider's own config (<c>OpenAICompatibleConfig</c> and the
-/// like, which take a key resolver) when it needs rotation.
+/// The key is a plain string here, because a declaration is data. A key that expires and is refreshed elsewhere is not:
+/// leave <see cref="ApiKey"/> unset and hand <see cref="ProviderClientFactory"/> a key source, which it asks on every
+/// request.
 /// </para>
 /// </remarks>
 public sealed record ProviderDeclaration
