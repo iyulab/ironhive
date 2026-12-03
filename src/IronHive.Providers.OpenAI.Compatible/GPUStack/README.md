@@ -51,7 +51,7 @@ var config = new GpuStackConfig
 ### 동적 엔드포인트·API 키 (런타임 회전)
 
 엔드포인트와 API 키를 시작 시점에 고정하지 않고 **매 요청마다 동적으로** 조회할 수 있습니다.
-설정 소스(DB, secret store, 관리자 콘솔)에서 값이 바뀌면 재시작 없이 즉시 반영됩니다.
+설정 소스(DB, secret store, 관리자 콘솔)에서 값이 바뀌면 채팅에는 재시작 없이 즉시 반영됩니다(다른 클라이언트는 아래 참조).
 `BaseUrlResolver`와 `ApiKeyResolver`는 대칭으로 동작하며, resolver가 `null`이거나
 빈 문자열을 반환하면 정적 `BaseUrl`/`ApiKey`로 fallback합니다(하위 호환).
 
@@ -70,8 +70,10 @@ var config = new GpuStackConfig
 
 메시지 생성은 `OpenAICompatibleMessageGenerator`(GPUStack 전용 클래스가 아니라 `OpenAICompatibleConfig`와
 공유하는 클래스)가 처리합니다 — `GpuStackConfig.ToOpenAICompatible()`이 `BaseUrlResolver`/`ApiKeyResolver`를
-그대로 전달하며 `OpenAICompatibleConfig`로 변환하므로, resolve된 `(BaseUrl, ApiKey)` 시그니처가 바뀔 때에만
-inner generator를 재생성하는 동작은 변환 후에도 그대로 유지됩니다. 키만 회전해도 새 키가 정확히 적용됩니다.
+그대로 전달하며 `OpenAICompatibleConfig`로 변환합니다. 채팅은 `BaseUrlResolver`가 새 주소를 답하면 inner generator를
+재생성해 따라가고, 키는 재생성 없이 요청마다 묻습니다. 채팅 밖의 클라이언트(`ToOpenAI()`로 만드는 모델 목록·임베딩·
+rerank·이미지·오디오)는 **변환 시점의 주소에 머뭅니다**: 설정이 그 주소를 답하는 동안 키는 요청마다 묻고, 주소가 옮겨
+간 뒤에는 그 주소와 함께 읽어 둔 키를 보냅니다(새 서버의 키는 옛 주소로 가지 않습니다).
 
 ## 제한사항
 

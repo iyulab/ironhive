@@ -2,9 +2,12 @@ using System.Net;
 using System.Net.Sockets;
 using AwesomeAssertions;
 using IronHive.Abstractions.Http;
+using IronHive.Abstractions.Messages;
 using IronHive.Providers.Anthropic;
 using IronHive.Providers.GoogleAI;
 using IronHive.Providers.OpenAI;
+using IronHive.Providers.OpenAI.Compatible;
+using IronHive.Providers.OpenAI.Compatible.GpuStack;
 
 namespace IronHive.Tests.Providers;
 
@@ -47,6 +50,7 @@ public sealed class ApiKeyResolverWireTests : IDisposable
                     ["x-api-key"] = ctx.Request.Headers["x-api-key"],
                     ["x-goog-api-key"] = ctx.Request.Headers["x-goog-api-key"],
                     ["query"] = ctx.Request.Url!.Query,
+                    ["path"] = ctx.Request.Url!.AbsolutePath,
                 });
             }
 
@@ -105,6 +109,140 @@ public sealed class ApiKeyResolverWireTests : IDisposable
 
         (await SentAsync(() => finder.ListModelsAsync(), "Authorization")).Should().Be("Bearer static-key");
     }
+
+    // The embedding, rerank, image, audio and model-listing clients of a compatible provider are built from the converted
+    // config: a conversion that keeps only the first answer sends it for as long as the process lives.
+    [Fact]
+    public async Task AConvertedCompatibleConfig_StillAsksTheResolver()
+    {
+        var key = "key-1";
+        var finder = new OpenAIModelFinder(new OpenAICompatibleConfig { BaseUrl = _origin, ApiKeyResolver = () => key }.ToOpenAI());
+
+        (await SentAsync(() => finder.ListModelsAsync(), "Authorization")).Should().Be("Bearer key-1");
+        key = "key-2";
+        (await SentAsync(() => finder.ListModelsAsync(), "Authorization")).Should().Be("Bearer key-2");
+    }
+
+    [Fact]
+    public async Task AConvertedGpuStackConfig_StillAsksTheResolver()
+    {
+        var key = "key-1";
+        var finder = new OpenAIModelFinder(new GpuStackConfig { BaseUrl = _origin, ApiKeyResolver = () => key }.ToOpenAI());
+
+        (await SentAsync(() => finder.ListModelsAsync(), "Authorization")).Should().Be("Bearer key-1");
+        key = "key-2";
+        (await SentAsync(() => finder.ListModelsAsync(), "Authorization")).Should().Be("Bearer key-2");
+    }
+
+    // Settings that move a provider from one server to another change the address and the key together. A converted config
+    // holds the address it was converted with, so it holds that key too: the new server's key must not reach the old one.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AConvertedConfig_WithAMovingAddress_NeverSendsTheNewKeyToTheOldAddress(bool gpuStack)
+    {
+        var (address, key) = (_origin + "/a", "key-a");
+        var converted = gpuStack
+            ? new GpuStackConfig { BaseUrlResolver = () => address, ApiKeyResolver = () => key }.ToOpenAI()
+            : new OpenAICompatibleConfig { BaseUrlResolver = () => address, ApiKeyResolver = () => key }.ToOpenAI();
+        var finder = new OpenAIModelFinder(converted);
+        (address, key) = (_origin + "/b", "key-b");
+
+        Func<Task> list = () => finder.ListModelsAsync();
+
+        (await SentAsync(list, "path")).Should().StartWith("/a/");
+        (await SentAsync(list, "Authorization")).Should().Be("Bearer key-a");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AConvertedConfig_WithAnAddressResolver_StillRotatesTheKeyWhileTheAddressStays(bool gpuStack)
+    {
+        string? key = "key-1";
+        var address = _origin + "/a";
+        var converted = gpuStack
+            ? new GpuStackConfig { ApiKey = "static-key", BaseUrlResolver = () => address, ApiKeyResolver = () => key }.ToOpenAI()
+            : new OpenAICompatibleConfig { ApiKey = "static-key", BaseUrlResolver = () => address, ApiKeyResolver = () => key }.ToOpenAI();
+        var finder = new OpenAIModelFinder(converted);
+        Func<Task> list = () => finder.ListModelsAsync();
+
+        (await SentAsync(list, "Authorization")).Should().Be("Bearer key-1");
+        key = "key-2";
+        (await SentAsync(list, "Authorization")).Should().Be("Bearer key-2");
+        key = null;
+        (await SentAsync(list, "Authorization")).Should().Be("Bearer static-key", "a withdrawn key is not sent again");
+    }
+
+    [Fact]
+    public async Task AChatStreamStartedBeforeAMove_KeepsThatAddressAndThatKey()
+    {
+        var (address, key) = (_origin + "/a", "key-a");
+        using var generator = new OpenAICompatibleMessageGenerator(
+            new OpenAICompatibleConfig { BaseUrlResolver = () => address, ApiKeyResolver = () => key });
+        var stream = generator.GenerateStreamingMessageAsync(Request(), TestContext.Current.CancellationToken);
+        (address, key) = (_origin + "/b", "key-b");
+        Func<Task> read = async () =>
+        {
+            await foreach (var _ in stream)
+            {
+            }
+        };
+
+        (await SentAsync(read, "Authorization")).Should().Be("Bearer key-a");
+    }
+
+    [Fact]
+    public async Task AChatGeneratorWithAMovingAddress_FollowsBothOnTheNextRequest()
+    {
+        var (address, key) = (_origin + "/a", "key-a");
+        using var generator = new OpenAICompatibleMessageGenerator(
+            new OpenAICompatibleConfig { BaseUrlResolver = () => address, ApiKeyResolver = () => key });
+        Func<Task> send = () => generator.GenerateMessageAsync(Request(), TestContext.Current.CancellationToken);
+        (await SentAsync(send, "Authorization")).Should().Be("Bearer key-a");
+
+        key = "key-a2";
+        (await SentAsync(send, "Authorization")).Should().Be("Bearer key-a2", "the key alone rotates too");
+
+        (address, key) = (_origin + "/b", "key-b");
+        (await SentAsync(send, "path")).Should().StartWith("/b/");
+        (await SentAsync(send, "Authorization")).Should().Be("Bearer key-b");
+    }
+
+    // A key withdrawn from its store (signed out, revoked) must stop going out: the fallback is the configured ApiKey, never
+    // an answer the resolver gave earlier.
+    [Theory]
+    [InlineData("converted compatible", null)]
+    [InlineData("converted compatible", "static-key")]
+    [InlineData("converted GPUStack", null)]
+    [InlineData("converted GPUStack", "static-key")]
+    [InlineData("GPUStack chat", null)]
+    [InlineData("GPUStack chat", "static-key")]
+    public async Task AWithdrawnKey_IsNotSentAgain(string path, string? staticKey)
+    {
+        string? key = "key-1";
+        var compatible = new OpenAICompatibleConfig { BaseUrl = _origin, ApiKey = staticKey, ApiKeyResolver = () => key };
+        var gpuStack = new GpuStackConfig { BaseUrl = _origin, ApiKey = staticKey!, ApiKeyResolver = () => key };
+        using var generator = path == "GPUStack chat" ? new OpenAICompatibleMessageGenerator(gpuStack.ToOpenAICompatible()) : null;
+        var finder = path switch
+        {
+            "converted compatible" => new OpenAIModelFinder(compatible.ToOpenAI()),
+            "converted GPUStack" => new OpenAIModelFinder(gpuStack.ToOpenAI()),
+            _ => null,
+        };
+        Func<Task> send = generator is null ? () => finder!.ListModelsAsync() : () => generator.GenerateMessageAsync(Request(), TestContext.Current.CancellationToken);
+        (await SentAsync(send, "Authorization")).Should().Be("Bearer key-1");
+
+        key = null;
+
+        (await SentAsync(send, "Authorization")).Should().Be(staticKey is null ? null : "Bearer " + staticKey);
+    }
+
+    private static MessageGenerationRequest Request() => new()
+    {
+        Model = "m",
+        Messages = [Message.User("hi")],
+    };
 
     [Fact]
     public async Task Anthropic_SendsTheResolvedKey_OnEveryRequest()

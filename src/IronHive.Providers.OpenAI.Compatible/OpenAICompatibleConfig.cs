@@ -37,6 +37,8 @@ public class OpenAICompatibleConfig
     /// <summary>
     /// Optional resolver invoked per request to return the base URL dynamically.
     /// When null, <see cref="BaseUrl"/> is used.
+    /// Chat follows a new address; a client built from <see cref="ToOpenAI"/> keeps the address of the conversion, and
+    /// <see cref="ApiKeyResolver"/> is asked for it only while this resolver still answers that address.
     /// </summary>
     public Func<string>? BaseUrlResolver { get; set; }
 
@@ -180,7 +182,8 @@ public class OpenAICompatibleConfig
     /// </summary>
     public OpenAIConfig ToOpenAI()
     {
-        var baseUrl = ResolveBaseUrl().TrimEnd('/');
+        var (address, keyResolver) = AddressBoundKey.Bind(ResolveBaseUrl, BaseUrlResolver is not null, ResolveApiKey, ApiKeyResolver);
+        var baseUrl = address.TrimEnd('/');
         var path = (Path ?? string.Empty).Trim().Trim('/');
         var full = path.Length == 0 || baseUrl.EndsWith('/' + path, StringComparison.OrdinalIgnoreCase)
             ? baseUrl
@@ -189,7 +192,9 @@ public class OpenAICompatibleConfig
         return new OpenAIConfig
         {
             BaseUrl = full,
-            ApiKey = ResolveApiKey(),
+            // The fallback for a blank answer is the configured key - never an earlier answer, which may have been withdrawn.
+            ApiKey = ApiKey ?? string.Empty,
+            ApiKeyResolver = keyResolver,
             Headers = Headers,
             ApiKeyPlacement = ApiKeyPlacement,
             // No HttpClient here: the client that receives this config creates and owns one with this connect

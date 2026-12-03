@@ -159,10 +159,10 @@ public class GpuStackConfig
     /// </remarks>
     public OpenAICompatibleConfig ToOpenAICompatible() => new()
     {
-        // Baked in as the static fallback; BaseUrlResolver/ApiKeyResolver below still take
-        // precedence per request, so dynamic rotation is unaffected.
+        // Baked in as the static fallback; BaseUrlResolver below still takes precedence per request.
         BaseUrl = ResolveBaseUrl(),
-        ApiKey = ResolveApiKey(),
+        // The configured key, not the resolver's first answer: that is the fallback, and an earlier answer may have been withdrawn.
+        ApiKey = ApiKey,
         Path = ApiPath,
         BaseUrlResolver = BaseUrlResolver,
         ApiKeyResolver = ApiKeyResolver,
@@ -185,16 +185,22 @@ public class GpuStackConfig
     /// </summary>
     internal OpenAIConfig ToRerankConfig() => ToOpenAIConfig(RerankApiPath);
 
-    private OpenAIConfig ToOpenAIConfig(string apiPath) => new()
+    private OpenAIConfig ToOpenAIConfig(string apiPath)
     {
-        BaseUrl = ResolveBaseUrl().TrimEnd('/') + apiPath,
-        ApiKey = ResolveApiKey(),
-        Headers = Headers,
-        ApiKeyPlacement = ApiKeyPlacement,
-        // No HttpClient here, as in OpenAICompatibleConfig.ToOpenAI: the receiving client creates and owns one.
-        ConnectTimeout = ConnectTimeout,
-        Timeout = Timeout,
-        StreamIdleTimeout = StreamIdleTimeout,
-        MaxRetries = MaxRetries,
-    };
+        var (address, keyResolver) = AddressBoundKey.Bind(ResolveBaseUrl, BaseUrlResolver is not null, ResolveApiKey, ApiKeyResolver);
+        return new()
+        {
+            BaseUrl = address.TrimEnd('/') + apiPath,
+            // As in OpenAICompatibleConfig.ToOpenAI: the fallback is the configured key, never an earlier answer.
+            ApiKey = ApiKey ?? string.Empty,
+            ApiKeyResolver = keyResolver,
+            Headers = Headers,
+            ApiKeyPlacement = ApiKeyPlacement,
+            // No HttpClient here, as in OpenAICompatibleConfig.ToOpenAI: the receiving client creates and owns one.
+            ConnectTimeout = ConnectTimeout,
+            Timeout = Timeout,
+            StreamIdleTimeout = StreamIdleTimeout,
+            MaxRetries = MaxRetries,
+        };
+    }
 }

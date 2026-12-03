@@ -6,8 +6,9 @@ namespace IronHive.Providers.OpenAI.Compatible;
 /// <summary>
 /// Message generator for a generic OpenAI-compatible endpoint. Delegates to
 /// <see cref="ChatCompletionMessageGenerator"/> (Chat Completions surface) over the resolved <c>/v1</c> base URL.
-/// When <see cref="OpenAICompatibleConfig.BaseUrlResolver"/> or <see cref="OpenAICompatibleConfig.ApiKeyResolver"/>
-/// is set, the endpoint/key is re-resolved per request and the inner generator is swapped on change.
+/// <see cref="OpenAICompatibleConfig.ApiKeyResolver"/> is asked on every request by the client itself. With
+/// <see cref="OpenAICompatibleConfig.BaseUrlResolver"/> set, the endpoint is re-resolved per request and the inner
+/// generator is swapped when it changes; a request still on its way to the old endpoint keeps that endpoint's key.
 /// <para>
 /// Also serves GPUStack: <see cref="GpuStack.GpuStackConfig.ToOpenAICompatible"/> converts a
 /// <see cref="GpuStack.GpuStackConfig"/> into an <see cref="OpenAICompatibleConfig"/> targeting
@@ -18,17 +19,16 @@ public class OpenAICompatibleMessageGenerator : IMessageGenerator
 {
     private readonly OpenAICompatibleConfig _config;
 
-    private string _lastResolvedSignature;
+    private string _lastBaseUrl;
     private ChatCompletionMessageGenerator _inner;
     private readonly Lock _lock = new();
-
-    private static string BuildSignature(string baseUrl, string apiKey) => baseUrl + '\0' + apiKey;
 
     public OpenAICompatibleMessageGenerator(OpenAICompatibleConfig config)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
+        // The address first: if it moves while the generator is built, the next request sees a change and builds again.
+        _lastBaseUrl = config.ResolveBaseUrl();
         _inner = CreateInner(config);
-        _lastResolvedSignature = BuildSignature(config.ResolveBaseUrl(), config.ResolveApiKey());
     }
 
     /// <summary>
@@ -38,8 +38,8 @@ public class OpenAICompatibleMessageGenerator : IMessageGenerator
     /// </summary>
     public TokenLimitParameter EffectiveTokenLimitParameter => GetOrUpdateInner().TokenLimitParameter;
 
-    // The one place the inner generator is built, at construction and whenever a resolver yields a new endpoint or key:
-    // a setting copied in only one of two places is lost on the first rotation.
+    // The one place the inner generator is built, at construction and whenever the base URL resolver yields a new endpoint:
+    // a setting copied in only one of two places is lost on the first rebuild. A rotating key needs no rebuild.
     private static ChatCompletionMessageGenerator CreateInner(OpenAICompatibleConfig config) =>
         new(config.ToOpenAI())
         {
@@ -51,21 +51,21 @@ public class OpenAICompatibleMessageGenerator : IMessageGenerator
 
     private ChatCompletionMessageGenerator GetOrUpdateInner()
     {
-        if (_config.BaseUrlResolver == null && _config.ApiKeyResolver == null)
+        if (_config.BaseUrlResolver == null)
             return _inner;
 
-        var current = BuildSignature(_config.ResolveBaseUrl(), _config.ResolveApiKey());
-        if (current == _lastResolvedSignature)
+        var current = _config.ResolveBaseUrl();
+        if (current == _lastBaseUrl)
             return _inner;
 
         lock (_lock)
         {
-            current = BuildSignature(_config.ResolveBaseUrl(), _config.ResolveApiKey());
-            if (current == _lastResolvedSignature)
+            current = _config.ResolveBaseUrl();
+            if (current == _lastBaseUrl)
                 return _inner;
 
             _inner = CreateInner(_config);
-            _lastResolvedSignature = current;
+            _lastBaseUrl = current;
         }
 
         return _inner;
