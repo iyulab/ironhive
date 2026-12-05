@@ -68,6 +68,36 @@ public class OpenAIConfig
     }
 
     /// <summary>
+    /// The address asked on every request (the API root, like <see cref="BaseUrl"/>); a null or blank answer falls back to
+    /// <see cref="BaseUrl"/>. Set by the conversion of an OpenAI-compatible or GPUStack config whose settings can move the
+    /// provider to another server, so every client built from the converted config follows the move, not only chat.
+    /// </summary>
+    internal Func<string?>? BaseUrlResolver { get; set; }
+
+    /// <summary>
+    /// The address and the key one request goes out with, read as a pair: when the address moves between the two reads, both
+    /// are read again, so a key read for one server is not sent to the other.
+    /// </summary>
+    internal (string BaseUrl, string? Key) ResolveEndpoint()
+    {
+        var address = ResolveBaseUrl();
+        var key = ResolveApiKey();
+        for (var attempt = 0; attempt < 3 && ResolveBaseUrl() is var now && now != address; attempt++)
+        {
+            address = now;
+            key = ResolveApiKey();
+        }
+
+        return (address, key);
+    }
+
+    private string ResolveBaseUrl()
+    {
+        var resolved = BaseUrlResolver?.Invoke();
+        return string.IsNullOrWhiteSpace(resolved) ? BaseUrl : resolved;
+    }
+
+    /// <summary>
     /// OpenAI 계정의 조직 ID를 가져오거나 설정합니다.
     /// </summary>
     public string Organization { get; set; } = string.Empty;

@@ -427,8 +427,8 @@ builder.AddOpenAIProviders("openai", new OpenAIConfig
 - `Validate()` 는 리졸버를 자격증명으로 센다.
 - `OpenAICompatibleConfig` · `GpuStackConfig` 의 변환(`ToOpenAI` — 모델 목록 · 임베딩 · rerank · 이미지 · 오디오 클라이언트가 이것으로 만들어진다)은 리졸버를 함께 넘긴다.
   리졸버가 빈 값을 줄 때의 대체는 설정한 `ApiKey` 다(리졸버가 전에 준 값이 아니다 — 회수한 키는 다시 나가지 않는다). `BaseUrlResolver` 도 설정했으면
-  **변환 결과는 그 시점의 주소를 갖는다**: 설정이 그 주소를 답하는 동안 키는 요청마다 다시 읽고, 주소가 옮겨 간 뒤에는 그 주소와 함께 읽어 둔 키를
-  보낸다 — 새 서버의 키가 옛 주소로 가지 않는다. 새 주소를 따라가는 것은 채팅(`OpenAICompatibleMessageGenerator`)이다.
+  **변환 결과의 모든 클라이언트가 요청마다 주소와 키를 한 쌍으로 읽는다**: 설정이 다른 서버를 답하면 다음 요청부터 그 서버로, 그 서버의 키로 간다
+  (채팅과 같다 — 새 서버의 키가 옛 주소로, 옛 키가 새 서버로 가지 않는다). 이미 보낸 요청은 보낸 서버와 키를 그대로 쓴다.
 
 ## 키를 보내는 형태 (`ApiKeyPlacement`) — OpenAI · OpenAI Compatible · GPUStack
 

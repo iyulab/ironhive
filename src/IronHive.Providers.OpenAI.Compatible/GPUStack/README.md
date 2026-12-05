@@ -70,10 +70,10 @@ var config = new GpuStackConfig
 
 메시지 생성은 `OpenAICompatibleMessageGenerator`(GPUStack 전용 클래스가 아니라 `OpenAICompatibleConfig`와
 공유하는 클래스)가 처리합니다 — `GpuStackConfig.ToOpenAICompatible()`이 `BaseUrlResolver`/`ApiKeyResolver`를
-그대로 전달하며 `OpenAICompatibleConfig`로 변환합니다. 채팅은 `BaseUrlResolver`가 새 주소를 답하면 inner generator를
-재생성해 따라가고, 키는 재생성 없이 요청마다 묻습니다. 채팅 밖의 클라이언트(`ToOpenAI()`로 만드는 모델 목록·임베딩·
-rerank·이미지·오디오)는 **변환 시점의 주소에 머뭅니다**: 설정이 그 주소를 답하는 동안 키는 요청마다 묻고, 주소가 옮겨
-간 뒤에는 그 주소와 함께 읽어 둔 키를 보냅니다(새 서버의 키는 옛 주소로 가지 않습니다).
+그대로 전달하며 `OpenAICompatibleConfig`로 변환합니다. 채팅과 채팅 밖의 클라이언트(`ToOpenAI()`로 만드는 모델 목록·
+임베딩·rerank·이미지·오디오) 모두 **요청을 보낼 때마다 주소와 키를 한 쌍으로** 읽습니다: `BaseUrlResolver`가 새 주소를
+답하면 다음 요청부터 그 주소로, 그 주소와 함께 읽은 키로 갑니다(새 서버의 키가 옛 주소로, 옛 키가 새 서버로 가지 않습니다).
+이미 보낸 요청(진행 중인 스트림 포함)은 보낸 서버와 키를 그대로 씁니다.
 
 ## 제한사항
 

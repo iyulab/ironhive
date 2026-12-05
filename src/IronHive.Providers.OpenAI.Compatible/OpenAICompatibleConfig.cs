@@ -182,19 +182,24 @@ public class OpenAICompatibleConfig
     /// </summary>
     public OpenAIConfig ToOpenAI()
     {
-        var (address, keyResolver) = AddressBoundKey.Bind(ResolveBaseUrl, BaseUrlResolver is not null, ResolveApiKey, ApiKeyResolver);
-        var baseUrl = address.TrimEnd('/');
         var path = (Path ?? string.Empty).Trim().Trim('/');
-        var full = path.Length == 0 || baseUrl.EndsWith('/' + path, StringComparison.OrdinalIgnoreCase)
-            ? baseUrl
-            : baseUrl + '/' + path;
+        string Root(string address)
+        {
+            var baseUrl = address.TrimEnd('/');
+            return path.Length == 0 || baseUrl.EndsWith('/' + path, StringComparison.OrdinalIgnoreCase)
+                ? baseUrl
+                : baseUrl + '/' + path;
+        }
 
         return new OpenAIConfig
         {
-            BaseUrl = full,
+            BaseUrl = Root(ResolveBaseUrl()),
+            // Asked on every request, together with the key: every client built from this config (models, embedding, rerank,
+            // images, audio, chat) follows a move to another server, with that server's key.
+            BaseUrlResolver = BaseUrlResolver is null ? null : () => Root(ResolveBaseUrl()),
             // The fallback for a blank answer is the configured key - never an earlier answer, which may have been withdrawn.
             ApiKey = ApiKey ?? string.Empty,
-            ApiKeyResolver = keyResolver,
+            ApiKeyResolver = ApiKeyResolver,
             Headers = Headers,
             ApiKeyPlacement = ApiKeyPlacement,
             // No HttpClient here: the client that receives this config creates and owns one with this connect

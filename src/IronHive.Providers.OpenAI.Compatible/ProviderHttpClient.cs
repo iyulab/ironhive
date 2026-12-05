@@ -18,6 +18,10 @@ internal sealed class ProviderHttpClient : IDisposable
 {
     private readonly bool _ownsHttp;
     private readonly Uri _endpoint;
+    private readonly string _path;
+    // Set when the config's address is asked per request (a converted compatible config): the endpoint and the key are
+    // then read together for each request instead of the fixed _endpoint.
+    private readonly OpenAIConfig? _resolvedEndpoint;
     private readonly TimeSpan _timeout;
     private readonly TimeSpan _streamIdleTimeout;
     private readonly string? _apiKey;
@@ -45,6 +49,8 @@ internal sealed class ProviderHttpClient : IDisposable
             ? defaultBaseUrl ?? throw new ArgumentException($"{nameof(OpenAIConfig)}.{nameof(OpenAIConfig.BaseUrl)} is required.", nameof(config))
             : config.BaseUrl;
         _endpoint = new Uri(new Uri(baseUrl.EnsureSuffix('/')), path);
+        _path = path;
+        _resolvedEndpoint = config.BaseUrlResolver is null ? null : config;
         _timeout = config.Timeout;
         ProviderStreams.ThrowIfInvalid(config.StreamIdleTimeout, $"{nameof(OpenAIConfig)}.{nameof(OpenAIConfig.StreamIdleTimeout)}");
         _streamIdleTimeout = config.StreamIdleTimeout;
@@ -69,8 +75,20 @@ internal sealed class ProviderHttpClient : IDisposable
     {
         var perRequest = ProviderRequestHeaders.ResolveRequest(
             nameof(OpenAIConfig), nameof(OpenAIConfig.ApiKey), _placement.ReservedHeaderNames, requestHeaders);
-        var request = new HttpRequestMessage(HttpMethod.Post, _endpoint) { Content = content };
-        var resolved = _apiKeyResolver?.Invoke();
+        var endpoint = _endpoint;
+        string? resolved;
+        if (_resolvedEndpoint is not null)
+        {
+            var (address, key) = _resolvedEndpoint.ResolveEndpoint();
+            endpoint = new Uri(new Uri(address.EnsureSuffix('/')), _path);
+            resolved = key;
+        }
+        else
+        {
+            resolved = _apiKeyResolver?.Invoke();
+        }
+
+        var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = content };
         var apiKey = string.IsNullOrWhiteSpace(resolved) ? _apiKey : resolved;
         if (apiKey != null)
             request.Headers.TryAddWithoutValidation(_placement.Header, _placement.FormatValue(apiKey));

@@ -187,13 +187,15 @@ public class GpuStackConfig
 
     private OpenAIConfig ToOpenAIConfig(string apiPath)
     {
-        var (address, keyResolver) = AddressBoundKey.Bind(ResolveBaseUrl, BaseUrlResolver is not null, ResolveApiKey, ApiKeyResolver);
+        string Root(string address) => address.TrimEnd('/') + apiPath;
         return new()
         {
-            BaseUrl = address.TrimEnd('/') + apiPath,
+            BaseUrl = Root(ResolveBaseUrl()),
+            // Asked on every request, together with the key: every client built from this config follows a move.
+            BaseUrlResolver = BaseUrlResolver is null ? null : () => Root(ResolveBaseUrl()),
             // As in OpenAICompatibleConfig.ToOpenAI: the fallback is the configured key, never an earlier answer.
             ApiKey = ApiKey ?? string.Empty,
-            ApiKeyResolver = keyResolver,
+            ApiKeyResolver = ApiKeyResolver,
             Headers = Headers,
             ApiKeyPlacement = ApiKeyPlacement,
             // No HttpClient here, as in OpenAICompatibleConfig.ToOpenAI: the receiving client creates and owns one.

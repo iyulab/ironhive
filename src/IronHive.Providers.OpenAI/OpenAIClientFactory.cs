@@ -69,11 +69,15 @@ public static class OpenAIClientFactory
         // The SDK writes Authorization: Bearer itself. Any other placement is written by a pipeline policy after the
         // SDK's credential policy, which reads the resolver too — so it needs no handler and works with an injected
         // HttpClient. The default placement keeps the resolver in a transport handler, as before.
-        if (defaultPlacement && config.ApiKeyResolver != null && config.HttpClient != null)
+        // A config whose address is resolved per request writes the address and the key together in one pipeline policy
+        // (below), for every placement and with an injected HttpClient too; the handler and the placement policy stand aside.
+        var resolvedEndpoint = config.BaseUrlResolver != null && options.Endpoint != null;
+
+        if (!resolvedEndpoint && defaultPlacement && config.ApiKeyResolver != null && config.HttpClient != null)
             throw ResolvedCredentialHandler.ConflictsWithCustomHttpClient(nameof(OpenAIConfig), nameof(OpenAIConfig.HttpClient));
 
         HttpMessageHandler transport = ProviderConnect.CreateHandler(config.ConnectTimeout);
-        if (defaultPlacement && config.ApiKeyResolver != null)
+        if (!resolvedEndpoint && defaultPlacement && config.ApiKeyResolver != null)
             transport = new ResolvedCredentialHandler("Authorization", config.ApiKeyResolver, config.ApiKey, k => $"Bearer {k}", transport);
 
         var httpClient = config.HttpClient ?? new HttpClient(transport)
@@ -89,7 +93,9 @@ public static class OpenAIClientFactory
         // Gateway headers ride BeforeTransport: the SDK's credential policy runs after the per-call
         // stage, so a header added there is overwritten by the bearer token. Here it is applied to the
         // assembled request, and Authorization itself is refused at resolution (see ProviderRequestHeaders).
-        if (!defaultPlacement)
+        if (resolvedEndpoint)
+            options.AddPolicy(new ResolvedEndpointPolicy(config, options.Endpoint!, placement), PipelinePosition.BeforeTransport);
+        else if (!defaultPlacement)
             options.AddPolicy(new CredentialPlacementPolicy(placement, config.ApiKeyResolver, config.ApiKey), PipelinePosition.BeforeTransport);
 
         // Always registered: a request's own headers (MessageGenerationRequest.Headers) ride the same policy.

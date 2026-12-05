@@ -19,39 +19,59 @@ namespace IronHive.Tests.Providers;
 public sealed class ApiKeyResolverWireTests : IDisposable
 {
     private readonly HttpListener _listener = new();
+    // A second server on its own port, for a move to another host:port (not only another path on the same one).
+    private readonly HttpListener _otherListener = new();
     private readonly List<Dictionary<string, string?>> _requests = [];
     private readonly string _origin;
+    private readonly string _otherOrigin;
+    // Called with each request's recorded values before it is answered; returns the status code (200 when unset).
+    private Func<Dictionary<string, string?>, int>? _status;
 
     public ApiKeyResolverWireTests()
+    {
+        _origin = Start(_listener);
+        _otherOrigin = Start(_otherListener);
+    }
+
+    private string Start(HttpListener listener)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
-        _origin = $"http://localhost:{port}";
-        _listener.Prefixes.Add(_origin + "/");
-        _listener.Start();
-        _ = Task.Run(ServeAsync);
+        var origin = $"http://localhost:{port}";
+        listener.Prefixes.Add(origin + "/");
+        listener.Start();
+        _ = Task.Run(() => ServeAsync(listener, origin));
+        return origin;
     }
 
-    private async Task ServeAsync()
+    private async Task ServeAsync(HttpListener listener, string origin)
     {
-        while (_listener.IsListening)
+        while (listener.IsListening)
         {
             HttpListenerContext ctx;
-            try { ctx = await _listener.GetContextAsync(); }
+            try { ctx = await listener.GetContextAsync(); }
             catch { return; }
 
-            lock (_requests)
+            var recorded = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
             {
-                _requests.Add(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["Authorization"] = ctx.Request.Headers["Authorization"],
-                    ["x-api-key"] = ctx.Request.Headers["x-api-key"],
-                    ["x-goog-api-key"] = ctx.Request.Headers["x-goog-api-key"],
-                    ["query"] = ctx.Request.Url!.Query,
-                    ["path"] = ctx.Request.Url!.AbsolutePath,
-                });
+                ["Authorization"] = ctx.Request.Headers["Authorization"],
+                ["x-api-key"] = ctx.Request.Headers["x-api-key"],
+                ["x-goog-api-key"] = ctx.Request.Headers["x-goog-api-key"],
+                ["query"] = ctx.Request.Url!.Query,
+                ["path"] = ctx.Request.Url!.AbsolutePath,
+                ["origin"] = origin,
+            };
+            lock (_requests)
+                _requests.Add(recorded);
+
+            var status = _status?.Invoke(recorded) ?? 200;
+            if (status != 200)
+            {
+                ctx.Response.StatusCode = status;
+                ctx.Response.Close();
+                continue;
             }
 
             ctx.Response.StatusCode = 200;
@@ -62,7 +82,10 @@ public sealed class ApiKeyResolverWireTests : IDisposable
         }
     }
 
-    private async Task<string?> SentAsync(Func<Task> call, string header)
+    private async Task<string?> SentAsync(Func<Task> call, string header) => (await SentRequestsAsync(call))[0][header];
+
+    // Every request one call made (a retried call makes several), in order.
+    private async Task<List<Dictionary<string, string?>>> SentRequestsAsync(Func<Task> call)
     {
         int before;
         lock (_requests) before = _requests.Count;
@@ -74,7 +97,7 @@ public sealed class ApiKeyResolverWireTests : IDisposable
             lock (_requests)
             {
                 if (_requests.Count > before)
-                    return _requests[before][header];
+                    return _requests.GetRange(before, _requests.Count - before);
             }
             await Task.Delay(20);
         }
@@ -84,8 +107,11 @@ public sealed class ApiKeyResolverWireTests : IDisposable
 
     public void Dispose()
     {
-        try { _listener.Stop(); } catch (ObjectDisposedException) { }
-        _listener.Close();
+        foreach (var listener in new[] { _listener, _otherListener })
+        {
+            try { listener.Stop(); } catch (ObjectDisposedException) { }
+            listener.Close();
+        }
     }
 
     [Fact]
@@ -134,24 +160,60 @@ public sealed class ApiKeyResolverWireTests : IDisposable
         (await SentAsync(() => finder.ListModelsAsync(), "Authorization")).Should().Be("Bearer key-2");
     }
 
-    // Settings that move a provider from one server to another change the address and the key together. A converted config
-    // holds the address it was converted with, so it holds that key too: the new server's key must not reach the old one.
+    // Settings that move a provider from one server to another change the address and the key together. Every client a
+    // registration builds from the converted config - not only chat - follows both on its next request, and never sends one
+    // server's key to the other.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AConvertedConfig_WithAMovingAddress_NeverSendsTheNewKeyToTheOldAddress(bool gpuStack)
+    [InlineData(false, "models")]
+    [InlineData(false, "embedding")]
+    [InlineData(false, "rerank")]
+    [InlineData(false, "image")]
+    [InlineData(false, "audio")]
+    [InlineData(true, "models")]
+    [InlineData(true, "embedding")]
+    [InlineData(true, "image")]
+    [InlineData(true, "audio")]
+    public async Task AConvertedConfig_WithAMovingAddress_FollowsTheAddressAndItsKey(bool gpuStack, string client)
     {
         var (address, key) = (_origin + "/a", "key-a");
         var converted = gpuStack
             ? new GpuStackConfig { BaseUrlResolver = () => address, ApiKeyResolver = () => key }.ToOpenAI()
             : new OpenAICompatibleConfig { BaseUrlResolver = () => address, ApiKeyResolver = () => key }.ToOpenAI();
-        var finder = new OpenAIModelFinder(converted);
+        var call = Call(converted, client);
+
+        (await SentAsync(call, "path")).Should().StartWith("/a/");
+        (await SentAsync(call, "Authorization")).Should().Be("Bearer key-a");
+
         (address, key) = (_origin + "/b", "key-b");
 
-        Func<Task> list = () => finder.ListModelsAsync();
+        (await SentAsync(call, "path")).Should().StartWith("/b/", "the next request goes to the server the settings answer now");
+        (await SentAsync(call, "Authorization")).Should().Be("Bearer key-b", "with that server's key");
+    }
 
-        (await SentAsync(list, "path")).Should().StartWith("/a/");
-        (await SentAsync(list, "Authorization")).Should().Be("Bearer key-a");
+    // Each client is built once, as a registration builds it, and then called again after the move.
+    private static Func<Task> Call(OpenAIConfig config, string client)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        switch (client)
+        {
+            case "models":
+                var finder = new OpenAICompatibleModelFinder(config);
+                return () => finder.ListModelsAsync(ct);
+            case "embedding":
+                var embedder = new IronHive.Providers.OpenAI.Compatible.Embedding.OpenAICompatibleEmbeddingGenerator(config);
+                return () => embedder.EmbedAsync("m", "text", ct);
+            case "rerank":
+                var reranker = new IronHive.Providers.OpenAI.Compatible.Reranking.CohereDocumentReranker(config);
+                return () => reranker.RerankAsync("m", "q", ["d"], cancellationToken: ct);
+            case "image":
+                var images = new OpenAIImageGenerator(config);
+                return () => images.GenerateImageAsync(new IronHive.Abstractions.Images.ImageGenerationRequest { Model = "m", Prompt = "p" }, ct);
+            case "audio":
+                var audio = new OpenAIAudioProcessor(config);
+                return () => audio.GenerateSpeechAsync(new IronHive.Abstractions.Audio.TextToSpeechRequest { Model = "m", Text = "t", Voice = "v" }, ct);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(client));
+        }
     }
 
     [Theory]
@@ -175,7 +237,122 @@ public sealed class ApiKeyResolverWireTests : IDisposable
     }
 
     [Fact]
-    public async Task AChatStreamStartedBeforeAMove_KeepsThatAddressAndThatKey()
+    public async Task AGpuStackReranker_FollowsAMoveToAnotherServer()
+    {
+        var (address, key) = (_origin, "key-a");
+        var reranker = new IronHive.Providers.OpenAI.Compatible.Reranking.CohereDocumentReranker(
+            new GpuStackConfig { BaseUrlResolver = () => address, ApiKeyResolver = () => key }.ToRerankConfig());
+        Func<Task> call = () => reranker.RerankAsync("m", "q", ["d"], cancellationToken: TestContext.Current.CancellationToken);
+        (await SentRequestsAsync(call))[0]["origin"].Should().Be(_origin);
+
+        (address, key) = (_otherOrigin, "key-b");
+        var sent = (await SentRequestsAsync(call))[0];
+
+        sent["origin"].Should().Be(_otherOrigin);
+        sent["path"].Should().StartWith("/v1/");
+        sent["Authorization"].Should().Be("Bearer key-b");
+    }
+
+    // A retry passes through the client's pipeline again. Converted at A, the settings answer B before the first try (so that
+    // try is moved), and during the backoff they move on to C - or back to A. The retry goes to the server they answer then,
+    // with that server's key: never one server's key to another.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARetryAfterAMoveDuringTheBackoff_SendsThePairTheSettingsAnswerThen(bool moveBack)
+    {
+        var a = _origin + "/a";
+        var b = _otherOrigin;
+        var c = _origin + "/c";
+        var (address, key) = (a, "key-a");
+        var finder = new OpenAICompatibleModelFinder(
+            new OpenAICompatibleConfig { BaseUrlResolver = () => address, ApiKeyResolver = () => key }.ToOpenAI());
+        (address, key) = (b, "key-b");
+        var failed = 0;
+        _status = request =>
+        {
+            if (Interlocked.Exchange(ref failed, 1) == 1)
+                return 200;
+            (address, key) = moveBack ? (a, "key-a") : (c, "key-c");
+            return 503;
+        };
+
+        var sent = await SentRequestsAsync(() => finder.ListModelsAsync(TestContext.Current.CancellationToken));
+
+        sent.Should().HaveCountGreaterThanOrEqualTo(2, "the 503 is retried");
+        foreach (var request in sent)
+        {
+            var server = request["origin"] == _otherOrigin ? "b" : request["path"]!.Split('/')[1];
+            request["Authorization"].Should().Be($"Bearer key-{server}", "each server receives only its own key");
+        }
+
+        sent[0]["origin"].Should().Be(_otherOrigin, "the first try was moved to B");
+        sent[1]["path"].Should().StartWith(moveBack ? "/a/" : "/c/", "the retry follows the settings");
+        sent[1]["origin"].Should().Be(_origin);
+    }
+
+    // The address and the key are one read: a move that lands between reading the address and reading the key is seen,
+    // and the request goes to the new server with the new key - not to the old address with the new key.
+    [Fact]
+    public async Task AMoveBetweenTheAddressAndTheKeyRead_IsReadAgainAsAPair()
+    {
+        var moved = false;
+        var keyReads = 0;
+        var embedder = new IronHive.Providers.OpenAI.Compatible.Embedding.OpenAICompatibleEmbeddingGenerator(
+            new OpenAICompatibleConfig
+            {
+                BaseUrlResolver = () => moved ? _otherOrigin : _origin,
+                ApiKeyResolver = () =>
+                {
+                    if (Interlocked.Increment(ref keyReads) == 1)
+                        moved = true;
+                    return moved ? "key-other" : "key-first";
+                },
+            }.ToOpenAI());
+
+        var sent = (await SentRequestsAsync(() => embedder.EmbedAsync("m", "text", TestContext.Current.CancellationToken)))[0];
+
+        sent["origin"].Should().Be(_otherOrigin);
+        sent["Authorization"].Should().Be("Bearer key-other");
+    }
+
+    [Fact]
+    public async Task AMovingAddress_WithAnotherKeyPlacement_SendsTheKeyThereAndNoBearer()
+    {
+        var (address, key) = (_origin, "key-a");
+        var finder = new OpenAICompatibleModelFinder(new OpenAICompatibleConfig
+        {
+            BaseUrlResolver = () => address,
+            ApiKeyResolver = () => key,
+            ApiKeyPlacement = CredentialPlacement.InHeader("x-api-key"),
+        }.ToOpenAI());
+        (address, key) = (_otherOrigin, "key-b");
+
+        var sent = (await SentRequestsAsync(() => finder.ListModelsAsync(TestContext.Current.CancellationToken)))[0];
+
+        sent["origin"].Should().Be(_otherOrigin);
+        sent["x-api-key"].Should().Be("key-b");
+        sent["Authorization"].Should().BeNull("the SDK's own credential must not go out beside it");
+    }
+
+    [Fact]
+    public async Task AMovingAddress_WithNoKeyAtAll_SendsNoCredential()
+    {
+        var finder = new OpenAICompatibleModelFinder(new OpenAICompatibleConfig
+        {
+            BaseUrlResolver = () => _origin,
+            ApiKeyResolver = () => null,
+        }.ToOpenAI());
+
+        var sent = (await SentRequestsAsync(() => finder.ListModelsAsync(TestContext.Current.CancellationToken)))[0];
+
+        sent["Authorization"].Should().BeNull("neither a withdrawn key nor the SDK's placeholder is sent");
+    }
+
+    // A stream sends its request when it is first read, not when it is created: the address and the key are read then,
+    // as a pair - a stream created before a move and read after it goes to the new server with the new server's key.
+    [Fact]
+    public async Task AChatStreamReadAfterAMove_SendsTheNewAddressWithItsKey()
     {
         var (address, key) = (_origin + "/a", "key-a");
         using var generator = new OpenAICompatibleMessageGenerator(
@@ -189,7 +366,8 @@ public sealed class ApiKeyResolverWireTests : IDisposable
             }
         };
 
-        (await SentAsync(read, "Authorization")).Should().Be("Bearer key-a");
+        (await SentAsync(read, "path")).Should().StartWith("/b/");
+        (await SentAsync(read, "Authorization")).Should().Be("Bearer key-b", "never the new key to the old server, nor the old key to the new");
     }
 
     [Fact]
