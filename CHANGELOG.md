@@ -3,7 +3,7 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
-## Unreleased
+## 0.83.0 — 2026-12-07
 
 ### Added
 - **A declared provider can take its key from a source asked on every request.** `ProviderClientFactory.Create(declaration, modelId, keySource)` and `CreateGenerator(...)` are for a credential that expires and is refreshed elsewhere. The source is the whole credential decision: no answer fails the creation or the request with an `InvalidOperationException` naming the provider, and nothing is sent - not an earlier key, not an unauthenticated request. A declaration that also sets `ApiKey`, or a key header its wire writes only once (a gateway header on the Anthropic wire, a header other than `x-goog-api-key` on Gemini), is refused. Without a source nothing changes.
