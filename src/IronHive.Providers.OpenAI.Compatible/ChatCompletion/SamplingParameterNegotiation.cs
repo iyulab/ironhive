@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using IronHive.Abstractions.Exceptions;
 using IronHive.Abstractions.Messages;
@@ -19,12 +21,14 @@ namespace IronHive.Providers.OpenAI.Compatible.ChatCompletion;
 /// specified for this model. Please use only one.»): there <c>temperature</c> stays and <c>top_p</c> is left out.
 /// Whether a model refuses is a fact of the endpoint and the model together (a gateway in front of the same model may drop the
 /// value itself and answer 200), so there is no table of model ids here: the refusal is read from the 400, the request goes
-/// again without the named parameter, and that is remembered for this endpoint (one generator) and model, so only the first
-/// call pays the extra round trip. A refused <b>value</b> is answered by leaving the parameter out as well - unlike
+/// again without the named parameter, and - once that request was answered - it is remembered for this endpoint (one
+/// generator), model and whether the request reasons, so only the first call pays the extra round trip. Reasoning is part of
+/// the key because some models give the same refusal only while reasoning is on and take the value once it is off. A refused <b>value</b> is answered by leaving the parameter out as well - unlike
 /// <c>reasoning_effort</c>, leaving it out lands on the one value such a model takes (its default).
 /// <para>
 /// A 400 that names the parameter without refusing it for the model (a value out of range, a malformed value) is not answered:
-/// it surfaces as it is.
+/// it surfaces as it is. The refusal is read from the error message of a JSON body, not from the whole body - a server that
+/// echoes the request back must not teach a lesson with the caller's own prompt text; only a body that is not JSON is read whole.
 /// </para>
 /// </summary>
 internal sealed class SamplingParameterNegotiation
@@ -41,7 +45,7 @@ internal sealed class SamplingParameterNegotiation
     private readonly ConcurrentDictionary<string, Refused> _refused = new(StringComparer.Ordinal);
 
     [Flags]
-    private enum Refused
+    internal enum Refused
     {
         None = 0,
         Temperature = 1,
@@ -55,33 +59,39 @@ internal sealed class SamplingParameterNegotiation
     // What leftOut holds for a top_p that was left out only because temperature is sent - Report reads it for the wording.
     private const string TopPNextToTemperatureMark = "top_p+temperature";
 
-    /// <summary>
-    /// Leaves out of <paramref name="request"/> what this model is already known to refuse. Each parameter the caller had set
-    /// and that was left out is added to <paramref name="leftOut"/>.
-    /// </summary>
-    public void Apply(ChatCompletionRequest request, ICollection<string> leftOut)
+    /// <summary>What one call left out and what it learned on the way - the lessons are kept only when the call is answered.</summary>
+    public sealed class Call
     {
-        if (_refused.TryGetValue(Key(request), out var refused))
-        {
-            Drop(request, refused, leftOut);
-        }
+        internal List<string> LeftOut { get; } = [];
+
+        internal List<(string Key, Refused Refused)> Learned { get; } = [];
+    }
+
+    /// <summary>
+    /// Leaves out of <paramref name="request"/> what this model is already known to refuse in the request's reasoning state.
+    /// Call it after the reasoning negotiation has shaped the request.
+    /// </summary>
+    public Call Begin(ChatCompletionRequest request)
+    {
+        var call = new Call();
+        ApplyKnown(request, call);
+        return call;
     }
 
     /// <summary>
     /// When <paramref name="failure"/> is a 400 that refuses, for this model, a sampling parameter <paramref name="request"/>
-    /// carries: leaves that parameter out, remembers it, and adds its name to <paramref name="leftOut"/>. False for anything
-    /// else - the caller rethrows - including a refusal of a parameter the request does not carry (it would fail the same
-    /// way again).
+    /// carries: leaves that parameter out and notes it in <paramref name="call"/>. False for anything else - the caller
+    /// rethrows - including a refusal of a parameter the request does not carry (it would fail the same way again).
+    /// Nothing is remembered yet: <see cref="Answered"/> does that.
     /// </summary>
-    public bool TryAdapt(ChatCompletionRequest request, Exception failure, ICollection<string> leftOut)
+    public static bool TryAdapt(ChatCompletionRequest request, Exception failure, Call call)
     {
         if (failure is not ProviderHttpException { StatusCode: HttpStatusCode.BadRequest } refusal)
         {
             return false;
         }
 
-        // The body is JSON: a quote inside its message is escaped.
-        var text = $"{refusal.Message} {refusal.ResponseBody}".ToLowerInvariant().Replace("\\", string.Empty, StringComparison.Ordinal);
+        var text = RefusalText(refusal);
         var named = Refused.None;
         foreach (var name in Names)
         {
@@ -101,17 +111,29 @@ internal sealed class SamplingParameterNegotiation
             return false;
         }
 
-        _refused.AddOrUpdate(Key(request), named, (_, current) => current | named);
-        Drop(request, named, leftOut);
+        // The key is the request that was refused: the reasoning negotiation may move the effort before the next send.
+        call.Learned.Add((Key(request), named));
+        Drop(request, named, call.LeftOut);
         return true;
     }
 
     /// <summary>
-    /// Adds the one warning of a call to <paramref name="warnings"/> when any caller-set parameter was left out of it - on the
-    /// call that learned the refusal and on every later call the lesson changed.
+    /// The request another negotiation just changed goes again: what is known for its new shape is left out before it does.
     /// </summary>
-    public static void Report(string? model, ICollection<string> leftOut, List<MessageWarning> warnings)
+    public void Reapply(ChatCompletionRequest request, Call call) => ApplyKnown(request, call);
+
+    /// <summary>
+    /// The call was answered: what it learned is remembered - a retry that failed as well leaves no lesson - and the one
+    /// warning of the call is added to <paramref name="warnings"/> when a caller-set parameter was left out of it.
+    /// </summary>
+    public void Answered(string? model, Call call, List<MessageWarning> warnings)
     {
+        foreach (var (key, refused) in call.Learned)
+        {
+            _refused.AddOrUpdate(key, refused, (_, current) => current | refused);
+        }
+
+        var leftOut = call.LeftOut;
         if (leftOut.Count == 0)
         {
             return;
@@ -124,7 +146,40 @@ internal sealed class SamplingParameterNegotiation
             model ?? string.Empty, names, onlyThePair ? MessageWarning.TogetherWithTemperature : null));
     }
 
-    private static void Drop(ChatCompletionRequest request, Refused refused, ICollection<string> leftOut)
+    private void ApplyKnown(ChatCompletionRequest request, Call call)
+    {
+        if (_refused.TryGetValue(Key(request), out var refused))
+        {
+            Drop(request, refused, call.LeftOut);
+        }
+    }
+
+    // What the server said: the error message of a JSON body (ProviderHttpException.Message is that message, or a status line
+    // when the body has none), and the whole body only when it is not JSON. Lower-cased; a quote is no longer escaped.
+    private static string RefusalText(ProviderHttpException refusal)
+    {
+        var text = refusal.Message;
+        if (refusal.ResponseBody is { Length: > 0 } body && !IsJson(body))
+        {
+            text = $"{text} {body}";
+        }
+
+        return text.ToLowerInvariant().Replace("\\", string.Empty, StringComparison.Ordinal);
+    }
+
+    private static bool IsJson(string body)
+    {
+        try
+        {
+            return JsonNode.Parse(body) is JsonObject or JsonArray;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static void Drop(ChatCompletionRequest request, Refused refused, List<string> leftOut)
     {
         if (refused.HasFlag(Refused.Temperature) && request.Temperature is not null)
         {
@@ -152,7 +207,7 @@ internal sealed class SamplingParameterNegotiation
         }
     }
 
-    private static void Add(ICollection<string> leftOut, string name)
+    private static void Add(List<string> leftOut, string name)
     {
         if (!leftOut.Contains(name))
         {
@@ -193,5 +248,7 @@ internal sealed class SamplingParameterNegotiation
         @"['""`]?(?:temperature|top_p)['""`]?\s+and\s+['""`]?(?:temperature|top_p)['""`]?\s+(?:cannot|can't|can\s+not|may\s+not|must\s+not)\s+both\s+be\b",
         RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    private static string Key(ChatCompletionRequest request) => request.Model ?? string.Empty;
+    // Model and whether the request reasons (an effort above none is sent).
+    private static string Key(ChatCompletionRequest request) =>
+        $"{request.Model}\n{(request.ReasoningEffort is not null and not ChatReasoningEffort.None ? "reasons" : "plain")}";
 }

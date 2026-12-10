@@ -85,19 +85,19 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         List<MessageWarning> warnings,
         CancellationToken cancellationToken)
     {
-        var leftOut = new List<string>();
+        // In this order: what is known about a sampling parameter depends on whether the request reasons.
         _reasoningEffort.Apply(request);
-        _samplingParameters.Apply(request, leftOut);
+        var sampling = _samplingParameters.Begin(request);
         for (var adaptations = 0; ; adaptations++)
         {
             try
             {
                 var response = await _client.PostAsync(request, headers, cancellationToken);
-                SamplingParameterNegotiation.Report(request.Model, leftOut, warnings);
+                _samplingParameters.Answered(request.Model, sampling, warnings);
                 return response;
             }
             catch (ProviderHttpException ex) when (
-                adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, leftOut))
+                adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, sampling))
             {
                 // The request changed: it goes again.
             }
@@ -114,9 +114,9 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         List<MessageWarning> warnings,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var leftOut = new List<string>();
+        // In this order: what is known about a sampling parameter depends on whether the request reasons.
         _reasoningEffort.Apply(request);
-        _samplingParameters.Apply(request, leftOut);
+        var sampling = _samplingParameters.Begin(request);
         var chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);
         try
         {
@@ -129,14 +129,14 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
                     break;
                 }
                 catch (ProviderHttpException ex) when (
-                    adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, leftOut))
+                    adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, sampling))
                 {
                     await chunks.DisposeAsync();
                     chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);
                 }
             }
 
-            SamplingParameterNegotiation.Report(request.Model, leftOut, warnings);
+            _samplingParameters.Answered(request.Model, sampling, warnings);
             while (more)
             {
                 yield return chunks.Current;
@@ -149,9 +149,19 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         }
     }
 
-    // One 400 is answered by one negotiation: each returns true only when it changed the request.
-    private bool TryAdapt(ChatCompletionRequest request, ProviderHttpException refusal, List<MessageWarning> warnings, List<string> leftOut) =>
-        _reasoningEffort.TryAdapt(request, refusal, warnings) || _samplingParameters.TryAdapt(request, refusal, leftOut);
+    // One 400 is answered by one negotiation: each returns true only when it changed the request. When the reasoning
+    // negotiation moved the effort, what is known about sampling for the new shape is applied before the request goes again.
+    private bool TryAdapt(
+        ChatCompletionRequest request, ProviderHttpException refusal, List<MessageWarning> warnings, SamplingParameterNegotiation.Call sampling)
+    {
+        if (_reasoningEffort.TryAdapt(request, refusal, warnings))
+        {
+            _samplingParameters.Reapply(request, sampling);
+            return true;
+        }
+
+        return SamplingParameterNegotiation.TryAdapt(request, refusal, sampling);
+    }
 
     /// <inheritdoc />
     public async Task<MessageResponse> GenerateMessageAsync(

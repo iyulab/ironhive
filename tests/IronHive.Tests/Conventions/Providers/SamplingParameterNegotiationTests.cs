@@ -287,8 +287,127 @@ public class SamplingParameterNegotiationTests
 
         var act = () => generator.GenerateMessageAsync(Request(temperature: 0f), cancel.Token);
 
+        // The refusal itself surfaces: a second send would have ended in an OperationCanceledException instead.
+        await act.Should().ThrowExactlyAsync<ProviderHttpException>();
+        server.Sends.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_stream_cancelled_while_the_refusal_arrives_is_not_opened_again()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var server = new Server(_ =>
+        {
+            cancel.Cancel();
+            return Refuse(TemperatureDeprecated);
+        });
+        using var generator = Generator(server);
+
+        var act = async () =>
+        {
+            await foreach (var _ in generator.GenerateStreamingMessageAsync(Request(temperature: 0f), cancel.Token)) { }
+        };
+
+        await act.Should().ThrowExactlyAsync<ProviderHttpException>();
+        server.Sends.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_stream_that_has_yielded_a_chunk_is_not_retried()
+    {
+        // The refusal text arrives as an error inside the stream, after a chunk was handed on.
+        const string chunkThenError =
+            "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"default-sampling-only\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"do\"},\"finish_reason\":null}]}\n\n"
+            + "data: {\"error\":{\"message\":\"`temperature` is deprecated for this model.\",\"type\":\"invalid_request_error\"}}\n\n";
+        var server = new Server(_ => Respond(Ok, chunkThenError));
+        using var generator = Generator(server);
+
+        var frames = new List<StreamingMessageResponse>();
+        var act = async () =>
+        {
+            await foreach (var frame in generator.GenerateStreamingMessageAsync(Request(temperature: 0f), Ct))
+                frames.Add(frame);
+        };
+
         await act.Should().ThrowAsync<Exception>();
-        server.Bodies.Should().ContainSingle();
+        frames.Should().NotBeEmpty("the fixture must hand a chunk on before the error");
+        server.Sends.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_refusal_text_that_only_appears_in_an_echo_of_the_request_is_not_negotiated()
+    {
+        const string echo = """{"error":{"message":"Invalid request.","type":"invalid_request_error"},"request":{"messages":[{"role":"user","content":"`temperature` is deprecated for this model."}]}}""";
+        var server = new Server(_ => Refuse(echo));
+        using var generator = Generator(server);
+
+        var act = () => generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
+
+        await act.Should().ThrowExactlyAsync<ProviderHttpException>();
+        server.Sends.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_refusal_in_a_body_that_is_not_json_is_still_read()
+    {
+        var server = new Server(body => body["temperature"] is not null
+            ? (HttpStatusCode.BadRequest, "`temperature` is deprecated for this model.", "text/plain")
+            : Respond(Ok));
+        using var generator = Generator(server);
+
+        var response = await generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
+
+        server.Sends.Should().Be(2);
+        response.Warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied);
+    }
+
+    // ---- what a lesson is tied to ----
+
+    [Fact]
+    public async Task What_a_model_refused_while_reasoning_is_not_left_out_of_a_call_that_does_not_reason()
+    {
+        const string notWithReasoning = """{"error":{"message":"Unsupported parameter: 'temperature' is not supported with this model.","type":"invalid_request_error","param":"temperature","code":"unsupported_parameter"}}""";
+        static bool Reasons(JsonObject body) => body["reasoning_effort"] is { } effort && effort.GetValue<string>() != "none";
+        var server = new Server(body => Reasons(body) && body["temperature"] is not null ? Refuse(notWithReasoning) : Respond(Ok));
+        using var generator = Generator(server);
+
+        var reasoning = await generator.GenerateMessageAsync(Request(temperature: 0f, effort: MessageThinkingEffort.High), Ct);
+        var plain = await generator.GenerateMessageAsync(Request(temperature: 0f, effort: MessageThinkingEffort.None), Ct);
+        var unset = await generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
+        var reasoningAgain = await generator.GenerateMessageAsync(Request(temperature: 0f, effort: MessageThinkingEffort.High), Ct);
+
+        server.Bodies.Should().HaveCount(5, "only the first reasoning call pays the extra round trip");
+        Reasons(server.Bodies[0]).Should().BeTrue("the fixture must send an effort above none");
+        server.Bodies[1]["temperature"].Should().BeNull();
+        server.Bodies[2]["temperature"]!.GetValue<float>().Should().Be(0f, "the model takes the value once reasoning is off");
+        server.Bodies[3]["temperature"]!.GetValue<float>().Should().Be(0f);
+        server.Bodies[4]["temperature"].Should().BeNull("the lesson holds for a call that reasons");
+
+        reasoning.Warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied);
+        plain.Warnings.Should().BeNull();
+        unset.Warnings.Should().BeNull();
+        reasoningAgain.Warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied);
+    }
+
+    [Fact]
+    public async Task A_retry_that_fails_as_well_teaches_nothing()
+    {
+        var down = true;
+        var server = new Server(body =>
+            body["temperature"] is not null && down ? Refuse(TemperatureDeprecated)
+            : down ? (HttpStatusCode.InternalServerError, """{"error":{"message":"The server had an error."}}""", "application/json")
+            : Respond(Ok));
+        using var generator = Generator(server);
+
+        var act = () => generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
+        await act.Should().ThrowAsync<Exception>();
+        server.Bodies.Should().HaveCount(2, "the fixture must refuse, then fail the retry");
+
+        down = false;
+        var response = await generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
+
+        server.Bodies[2]["temperature"]!.GetValue<float>().Should().Be(0f, "nothing was learned from a call that was never answered");
+        response.Warnings.Should().BeNull();
     }
 
     // ---- helpers ----
@@ -316,7 +435,6 @@ public class SamplingParameterNegotiationTests
         ThinkingEffort = effort,
     };
 
-    /// <summary>A server that answers each request body with a scripted status and body, and keeps the bodies it was sent.</summary>
     // ---- temperature or top_p, not both ----
 
     private const string OnlyOne = """{"type":"error","error":{"type":"invalid_request_error","message":"`temperature` and `top_p` cannot both be specified for this model. Please use only one."}}""";
@@ -347,12 +465,19 @@ public class SamplingParameterNegotiationTests
         topPAlone.Warnings.Should().BeNull();
     }
 
+    /// <summary>
+    /// A server that answers each request body with a scripted status and body, and keeps the bodies it was sent. It counts
+    /// every send it is handed, also one whose token is already cancelled.
+    /// </summary>
     private sealed class Server(Func<JsonObject, (HttpStatusCode Status, string Body, string ContentType)> answer) : HttpMessageHandler
     {
         public List<JsonObject> Bodies { get; } = [];
 
+        public int Sends { get; private set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Sends++;
             cancellationToken.ThrowIfCancellationRequested();
             var text = request.Content is null ? "{}" : await request.Content.ReadAsStringAsync(cancellationToken);
             var body = JsonNode.Parse(text)!.AsObject();
