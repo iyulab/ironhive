@@ -754,13 +754,18 @@ public class AnthropicMessageGenerator : IMessageGenerator
         if (request.Temperature is null && request.TopP is null && request.TopK is null)
             return built;
 
-        if (!capabilities.SupportsSamplingParameters)
+        // A request that thinks takes no sampling value either, on any model: the vendor's extended-thinking rules refuse a
+        // temperature or top_k next to thinking and narrow top_p. The values stay out of such a request rather than turn a
+        // call that used to succeed into a 400. A request whose thinking is off (None, or a budget that did not fit) carries them.
+        var thinks = request.ThinkingEffort is not null and not MessageThinkingEffort.None && built.Thinking is not null;
+        if (!capabilities.SupportsSamplingParameters || thinks)
         {
             var leftOut = new List<string>(3);
             if (request.Temperature is not null) leftOut.Add("temperature");
             if (request.TopP is not null) leftOut.Add("top_p");
             if (request.TopK is not null) leftOut.Add("top_k");
-            warnings?.Add(MessageWarning.SamplingParametersNotApplied(request.Model, leftOut));
+            warnings?.Add(MessageWarning.SamplingParametersNotApplied(
+                request.Model, leftOut, whileThinking: capabilities.SupportsSamplingParameters));
             return built;
         }
 

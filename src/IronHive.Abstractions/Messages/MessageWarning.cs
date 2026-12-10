@@ -32,13 +32,14 @@ public sealed record MessageWarning(string Code, string Message)
     /// </summary>
     /// <param name="model">요청의 모델 id.</param>
     /// <param name="parameters">싣지 않은 값의 wire 이름(<c>temperature</c> · <c>top_p</c> · <c>top_k</c>).</param>
-    public static MessageWarning SamplingParametersNotApplied(string model, IReadOnlyList<string> parameters)
+    /// <param name="whileThinking">모델 자체는 값을 받지만 이 요청이 생각을 켜서 실을 수 없었을 때 <c>true</c>.</param>
+    public static MessageWarning SamplingParametersNotApplied(
+        string model, IReadOnlyList<string> parameters, bool whileThinking = false)
     {
         ArgumentNullException.ThrowIfNull(parameters);
-        return new(
-            MessageWarningCodes.SamplingParametersNotApplied,
-            $"The model '{model}' does not accept {string.Join(", ", parameters)}: the request was sent without " +
-            $"{(parameters.Count == 1 ? "it" : "them")}, and the model ran at its default sampling settings.");
+        return new(MessageWarningCodes.SamplingParametersNotApplied,
+            $"The model '{model}' does not accept {string.Join(", ", parameters)}{(whileThinking ? " while thinking is on" : "")}: " +
+            $"the request was sent without {(parameters.Count == 1 ? "it" : "them")}, and the model ran at its default sampling settings.");
     }
 }
 

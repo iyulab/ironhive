@@ -21,10 +21,13 @@ public class AnthropicSamplingParametersTests
     private static AnthropicMessageGenerator Generator(AnthropicConfig? config = null)
         => new(config ?? new AnthropicConfig { ApiKey = "test-key" });
 
-    private static MessageGenerationRequest Request(string model, float? temperature = null, float? topP = null, int? topK = null) => new()
+    private static MessageGenerationRequest Request(
+        string model, float? temperature = null, float? topP = null, int? topK = null,
+        MessageThinkingEffort? effort = null, int maxTokens = 64) => new()
     {
         Model = model,
-        MaxTokens = 64,
+        MaxTokens = maxTokens,
+        ThinkingEffort = effort,
         Temperature = temperature,
         TopP = topP,
         TopK = topK,
@@ -187,6 +190,63 @@ public class AnthropicSamplingParametersTests
 
         req.RawBodyData.ContainsKey("temperature").Should().BeFalse();
         warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied);
+    }
+
+    // ---- a request that thinks ----
+
+    [Theory]
+    [InlineData("claude-haiku-4-5")]
+    [InlineData("claude-sonnet-4-6")]
+    public void A_request_that_thinks_carries_no_sampling_value_and_the_warning_says_why(string model)
+    {
+        var warnings = new List<MessageWarning>();
+
+        var req = Generator().ToMessageCreateParams(
+            Request(model, temperature: 0f, topK: 40, effort: MessageThinkingEffort.High, maxTokens: 64_000), warnings);
+
+        req.Thinking.Should().NotBeNull("the fixture must be a request that thinks");
+        req.RawBodyData.Keys.Should().NotContain(SamplingNames);
+        var warning = warnings.Should().ContainSingle().Which;
+        warning.Code.Should().Be(MessageWarningCodes.SamplingParametersNotApplied);
+        warning.Message.Should().Contain("temperature, top_k").And.Contain("while thinking is on");
+    }
+
+    [Fact]
+    public void A_request_whose_thinking_is_turned_off_carries_them()
+    {
+        var warnings = new List<MessageWarning>();
+
+        var req = Generator().ToMessageCreateParams(
+            Request("claude-sonnet-4-6", temperature: 0.2f, effort: MessageThinkingEffort.None), warnings);
+
+        req.RawBodyData["temperature"].GetSingle().Should().Be(0.2f);
+        warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_request_whose_thinking_budget_did_not_fit_carries_them()
+    {
+        var warnings = new List<MessageWarning>();
+
+        // 64 output tokens leave no room for the smallest thinking budget: thinking stays off, so the value is sent.
+        var req = Generator().ToMessageCreateParams(
+            Request("claude-haiku-4-5", temperature: 0.2f, effort: MessageThinkingEffort.High), warnings);
+
+        req.Thinking.Should().BeNull("the fixture must be a request whose thinking was not applied");
+        req.RawBodyData["temperature"].GetSingle().Should().Be(0.2f);
+        warnings.Should().NotContain(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied);
+    }
+
+    [Fact]
+    public void On_a_model_that_refuses_them_the_warning_does_not_blame_thinking()
+    {
+        var warnings = new List<MessageWarning>();
+
+        Generator().ToMessageCreateParams(
+            Request("claude-sonnet-5-5", temperature: 0f, effort: MessageThinkingEffort.High, maxTokens: 64_000), warnings);
+
+        warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied)
+            .Which.Message.Should().NotContain("thinking");
     }
 
     // ---- the wire and the response, buffered and streaming ----
