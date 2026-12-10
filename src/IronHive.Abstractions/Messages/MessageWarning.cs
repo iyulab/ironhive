@@ -25,6 +25,21 @@ public sealed record MessageWarning(string Code, string Message)
     /// </summary>
     /// <param name="adaptation">무엇을 바꿔 보냈는지(영문 한 문장).</param>
     public static MessageWarning ReasoningEffortAdapted(string adaptation) => new(MessageWarningCodes.ReasoningEffortAdapted, adaptation);
+
+    /// <summary>
+    /// 호출자가 넣은 샘플링 값(<c>temperature</c> · <c>top_p</c> · <c>top_k</c>)을 모델이 받지 않아 요청에 싣지 않았음을 알립니다.
+    /// 모델은 자기 기본값으로 동작합니다. 값을 뺀 호출마다 실립니다(값을 넣지 않은 호출에는 없습니다).
+    /// </summary>
+    /// <param name="model">요청의 모델 id.</param>
+    /// <param name="parameters">싣지 않은 값의 wire 이름(<c>temperature</c> · <c>top_p</c> · <c>top_k</c>).</param>
+    public static MessageWarning SamplingParametersNotApplied(string model, IReadOnlyList<string> parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return new(
+            MessageWarningCodes.SamplingParametersNotApplied,
+            $"The model '{model}' does not accept {string.Join(", ", parameters)}: the request was sent without " +
+            $"{(parameters.Count == 1 ? "it" : "them")}, and the model ran at its default sampling settings.");
+    }
 }
 
 /// <summary><see cref="MessageWarning.Code"/> 값.</summary>
@@ -35,4 +50,7 @@ public static class MessageWarningCodes
 
     /// <summary>서버의 400 에 맞춰 <c>reasoning_effort</c> 모양을 바꿔 다시 보냈습니다 — <see cref="MessageWarning.ReasoningEffortAdapted"/>.</summary>
     public const string ReasoningEffortAdapted = "reasoning_effort_adapted";
+
+    /// <summary>모델이 받지 않는 샘플링 값을 요청에 싣지 않았습니다 — <see cref="MessageWarning.SamplingParametersNotApplied"/>.</summary>
+    public const string SamplingParametersNotApplied = "sampling_parameters_not_applied";
 }

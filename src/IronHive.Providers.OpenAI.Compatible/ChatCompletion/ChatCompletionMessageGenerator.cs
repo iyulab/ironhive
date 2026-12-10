@@ -32,6 +32,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
 
     private readonly ChatCompletionHttpClient _client;
     private readonly ReasoningEffortNegotiation _reasoningEffort = new();
+    private readonly SamplingParameterNegotiation _samplingParameters = new();
 
     public ChatCompletionMessageGenerator(string apiKey)
         : this(new OpenAIConfig { ApiKey = apiKey })
@@ -69,9 +70,14 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         GC.SuppressFinalize(this);
     }
 
+    // How many times one call is sent again in a changed shape. A server names one thing per 400, and one call can need its
+    // reasoning effort moved and more than one sampling parameter left out.
+    private const int MaxAdaptations = 3;
+
     /// <summary>
     /// Posts the request; when the server refuses the shape of <c>reasoning_effort</c> (<see cref="ReasoningEffortNegotiation"/>)
-    /// posts it once more in the shape it asked for. What is already known about the model is applied first.
+    /// or a sampling parameter (<see cref="SamplingParameterNegotiation"/>) posts it again in the shape it asked for - at most
+    /// <see cref="MaxAdaptations"/> times, each one a change to the request. What is already known about the model is applied first.
     /// </summary>
     private async Task<ChatCompletionResponse> PostNegotiatedAsync(
         ChatCompletionRequest request,
@@ -79,19 +85,27 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         List<MessageWarning> warnings,
         CancellationToken cancellationToken)
     {
+        var leftOut = new List<string>();
         _reasoningEffort.Apply(request);
-        try
+        _samplingParameters.Apply(request, leftOut);
+        for (var adaptations = 0; ; adaptations++)
         {
-            return await _client.PostAsync(request, headers, cancellationToken);
-        }
-        catch (ProviderHttpException ex) when (_reasoningEffort.TryAdapt(request, ex, warnings))
-        {
-            return await _client.PostAsync(request, headers, cancellationToken);
+            try
+            {
+                var response = await _client.PostAsync(request, headers, cancellationToken);
+                SamplingParameterNegotiation.Report(request.Model, leftOut, warnings);
+                return response;
+            }
+            catch (ProviderHttpException ex) when (
+                adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, leftOut))
+            {
+                // The request changed: it goes again.
+            }
         }
     }
 
     /// <summary>
-    /// The streaming counterpart: a refusal arrives as the response starts, before any chunk, so the same single retry applies
+    /// The streaming counterpart: a refusal arrives as the response starts, before any chunk, so the same retries apply
     /// to the first read - never once a chunk has been handed on.
     /// </summary>
     private async IAsyncEnumerable<StreamingChatCompletionResponse> PostStreamingNegotiatedAsync(
@@ -100,22 +114,29 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         List<MessageWarning> warnings,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var leftOut = new List<string>();
         _reasoningEffort.Apply(request);
+        _samplingParameters.Apply(request, leftOut);
         var chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);
         try
         {
             bool more;
-            try
+            for (var adaptations = 0; ; adaptations++)
             {
-                more = await chunks.MoveNextAsync();
-            }
-            catch (ProviderHttpException ex) when (_reasoningEffort.TryAdapt(request, ex, warnings))
-            {
-                await chunks.DisposeAsync();
-                chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);
-                more = await chunks.MoveNextAsync();
+                try
+                {
+                    more = await chunks.MoveNextAsync();
+                    break;
+                }
+                catch (ProviderHttpException ex) when (
+                    adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, leftOut))
+                {
+                    await chunks.DisposeAsync();
+                    chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);
+                }
             }
 
+            SamplingParameterNegotiation.Report(request.Model, leftOut, warnings);
             while (more)
             {
                 yield return chunks.Current;
@@ -127,6 +148,10 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
             await chunks.DisposeAsync();
         }
     }
+
+    // One 400 is answered by one negotiation: each returns true only when it changed the request.
+    private bool TryAdapt(ChatCompletionRequest request, ProviderHttpException refusal, List<MessageWarning> warnings, List<string> leftOut) =>
+        _reasoningEffort.TryAdapt(request, refusal, warnings) || _samplingParameters.TryAdapt(request, refusal, leftOut);
 
     /// <inheritdoc />
     public async Task<MessageResponse> GenerateMessageAsync(

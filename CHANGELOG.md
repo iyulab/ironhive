@@ -3,6 +3,14 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## [Unreleased]
+
+### Changed
+- **Breaking by observation: the Chat Completions adapter leaves out a sampling parameter the model refuses, instead of failing the call.** A server that answers 400 to `temperature`, `top_p` or `top_k` for a model that runs only at its default sampling (`` `temperature` is deprecated for this model. ``, `Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) is supported.`, `Unsupported parameter: 'top_p' is not supported with this model.`) used to surface a `ProviderHttpException`; the call is now sent again without the named parameter, and that is remembered per endpoint (one generator) and model, so later calls leave it out from the start. Every response of a call that had a caller-set value left out carries one `sampling_parameters_not_applied` warning naming the parameters (`MessageWarningCodes.SamplingParametersNotApplied`; on a stream, the done frame; on `IChatClient`, `AdditionalProperties["IronHive.Warnings"]`) - a call that set none carries no warning. A 400 about the value itself (out of range, malformed), a 400 with no readable body, and a refusal of a parameter the request does not carry surface as before; a stream that has begun is not retried. One call is sent again at most three times across this and the `reasoning_effort` negotiation, each time in a changed shape. Migration: a caller that caught the 400 to retry without the value can drop that retry, and reads `Warnings` to learn that its value was not applied. Applies to `OpenAICompatibleMessageGenerator` (OpenAI-compatible and GPUStack) and `ChatCompletionMessageGenerator`.
+
+### Added
+- **`MessageWarning.SamplingParametersNotApplied(model, parameters)`** and the code `MessageWarningCodes.SamplingParametersNotApplied` (`"sampling_parameters_not_applied"`): a provider left the caller's `temperature`, `top_p` or `top_k` out of the request because the model does not accept it, and the model ran at its defaults.
+
 ## 0.83.0 — 2026-12-07
 
 ### Added
