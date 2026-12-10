@@ -317,6 +317,36 @@ public class SamplingParameterNegotiationTests
     };
 
     /// <summary>A server that answers each request body with a scripted status and body, and keeps the bodies it was sent.</summary>
+    // ---- temperature or top_p, not both ----
+
+    private const string OnlyOne = """{"type":"error","error":{"type":"invalid_request_error","message":"`temperature` and `top_p` cannot both be specified for this model. Please use only one."}}""";
+
+    [Fact]
+    public async Task A_model_that_takes_only_one_of_temperature_and_top_p_keeps_temperature_and_remembers()
+    {
+        var server = new Server(body => body["temperature"] is not null && body["top_p"] is not null ? Refuse(OnlyOne) : Respond(Ok));
+        using var generator = Generator(server);
+
+        var first = await generator.GenerateMessageAsync(Request(temperature: 0f, topP: 0.9f), Ct);
+        var second = await generator.GenerateMessageAsync(Request(temperature: 0f, topP: 0.9f), Ct);
+        var topPAlone = await generator.GenerateMessageAsync(Request(topP: 0.9f), Ct);
+
+        server.Bodies.Should().HaveCount(4, "only the first call pays the extra round trip");
+        server.Bodies[1]["temperature"]!.GetValue<float>().Should().Be(0f);
+        server.Bodies[1]["top_p"].Should().BeNull();
+        server.Bodies[2]["temperature"]!.GetValue<float>().Should().Be(0f);
+        server.Bodies[2]["top_p"].Should().BeNull();
+        server.Bodies[3]["top_p"]!.GetValue<float>().Should().Be(0.9f, "top_p alone is not what the model refused");
+
+        foreach (var response in new[] { first, second })
+        {
+            var warning = response.Warnings.Should().ContainSingle().Which;
+            warning.Code.Should().Be(MessageWarningCodes.SamplingParametersNotApplied);
+            warning.Message.Should().Contain("does not accept top_p together with temperature");
+        }
+        topPAlone.Warnings.Should().BeNull();
+    }
+
     private sealed class Server(Func<JsonObject, (HttpStatusCode Status, string Body, string ContentType)> answer) : HttpMessageHandler
     {
         public List<JsonObject> Bodies { get; } = [];

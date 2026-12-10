@@ -15,6 +15,8 @@ namespace IronHive.Providers.OpenAI.Compatible.ChatCompletion;
 /// <item>«Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) is supported.»</item>
 /// <item>«Unsupported parameter: 'top_p' is not supported with this model.»</item>
 /// </list>
+/// Other models take <c>temperature</c> or <c>top_p</c> but not the two together («`temperature` and `top_p` cannot both be
+/// specified for this model. Please use only one.»): there <c>temperature</c> stays and <c>top_p</c> is left out.
 /// Whether a model refuses is a fact of the endpoint and the model together (a gateway in front of the same model may drop the
 /// value itself and answer 200), so there is no table of model ids here: the refusal is read from the 400, the request goes
 /// again without the named parameter, and that is remembered for this endpoint (one generator) and model, so only the first
@@ -45,7 +47,13 @@ internal sealed class SamplingParameterNegotiation
         Temperature = 1,
         TopP = 2,
         TopK = 4,
+
+        // top_p only when temperature is sent as well.
+        TopPNextToTemperature = 8,
     }
+
+    // What leftOut holds for a top_p that was left out only because temperature is sent - Report reads it for the wording.
+    private const string TopPNextToTemperatureMark = "top_p+temperature";
 
     /// <summary>
     /// Leaves out of <paramref name="request"/> what this model is already known to refuse. Each parameter the caller had set
@@ -83,6 +91,11 @@ internal sealed class SamplingParameterNegotiation
             }
         }
 
+        if (request.Temperature is not null && request.TopP is not null && OnlyOneOfTheTwo.IsMatch(text))
+        {
+            named |= Refused.TopPNextToTemperature;
+        }
+
         if (named == Refused.None)
         {
             return false;
@@ -104,7 +117,11 @@ internal sealed class SamplingParameterNegotiation
             return;
         }
 
-        warnings.Add(MessageWarning.SamplingParametersNotApplied(model ?? string.Empty, [.. Names.Where(leftOut.Contains)]));
+        string[] names = [.. Names.Where(name => leftOut.Contains(name) || (name == TopP && leftOut.Contains(TopPNextToTemperatureMark)))];
+        // The condition is named only when it is the whole story: top_p alone, left out because temperature was sent.
+        var onlyThePair = names.Length == 1 && !leftOut.Contains(TopP) && leftOut.Contains(TopPNextToTemperatureMark);
+        warnings.Add(MessageWarning.SamplingParametersNotApplied(
+            model ?? string.Empty, names, onlyThePair ? MessageWarning.TogetherWithTemperature : null));
     }
 
     private static void Drop(ChatCompletionRequest request, Refused refused, ICollection<string> leftOut)
@@ -125,6 +142,13 @@ internal sealed class SamplingParameterNegotiation
         {
             request.TopK = null;
             Add(leftOut, TopK);
+        }
+
+        // After temperature above: a model that refuses temperature outright is sent top_p alone.
+        if (refused.HasFlag(Refused.TopPNextToTemperature) && request.Temperature is not null && request.TopP is not null)
+        {
+            request.TopP = null;
+            Add(leftOut, TopPNextToTemperatureMark);
         }
     }
 
@@ -163,6 +187,11 @@ internal sealed class SamplingParameterNegotiation
             + $@"|(?:unsupported|unknown|unrecognized|unexpected)\s+(?:parameter|field|request\s+argument)s?(?:\s+supplied)?\s*:?\s*{bare}";
         return new Regex(pattern, RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
+
+    // «`temperature` and `top_p` cannot both be specified for this model. Please use only one.» - in either order.
+    private static readonly Regex OnlyOneOfTheTwo = new(
+        @"['""`]?(?:temperature|top_p)['""`]?\s+and\s+['""`]?(?:temperature|top_p)['""`]?\s+(?:cannot|can't|can\s+not|may\s+not|must\s+not)\s+both\s+be\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static string Key(ChatCompletionRequest request) => request.Model ?? string.Empty;
 }
