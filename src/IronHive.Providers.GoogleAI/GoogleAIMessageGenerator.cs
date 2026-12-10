@@ -855,6 +855,17 @@ public class GoogleAIMessageGenerator : IMessageGenerator
             thinkingConfig.IncludeThoughts = output != MessageThinkingOutput.None;
         }
 
+        // A model that takes no sampling parameters is sent none (below): when the caller set one, the response says so.
+        if (!capabilities.SupportsSamplingParameters
+            && (request.Temperature is not null || request.TopP is not null || request.TopK is not null))
+        {
+            var leftOut = new List<string>(3);
+            if (request.Temperature is not null) leftOut.Add("temperature");
+            if (request.TopP is not null) leftOut.Add("top_p");
+            if (request.TopK is not null) leftOut.Add("top_k");
+            warnings?.Add(MessageWarning.SamplingParametersNotApplied(request.Model, leftOut));
+        }
+
         var config = new GenerateContentConfig
         {
             HttpOptions = RequestHttpOptions(request),

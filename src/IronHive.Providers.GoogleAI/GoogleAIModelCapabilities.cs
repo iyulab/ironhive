@@ -75,7 +75,8 @@ public sealed record GoogleAIModelCapabilities
 
     /// <summary>
     /// <c>temperature</c>/<c>topP</c>/<c>topK</c>를 받는지 여부. <c>false</c>이면 요청의 값을 전달하지 않습니다
-    /// (vendor 가 설정하지 말라고 안내한 모델에서 무음 무시 대신 요청 실패로 바뀌는 것을 막기 위함). 기본값 <c>true</c>.
+    /// (vendor 가 설정하지 말라고 안내한 모델에서 무음 무시 대신 요청 실패로 바뀌는 것을 막기 위함) — 호출자가 값을 넣었으면 응답에
+    /// <see cref="IronHive.Abstractions.Messages.MessageWarningCodes.SamplingParametersNotApplied"/> 경고가 실립니다. 기본값 <c>true</c>.
     /// </summary>
     public bool SupportsSamplingParameters { get; init; } = true;
 
