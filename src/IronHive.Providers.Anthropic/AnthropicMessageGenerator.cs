@@ -698,16 +698,14 @@ public class AnthropicMessageGenerator : IMessageGenerator
                 (IReadOnlyList<TextBlockParam>)[new TextBlockParam { Text = system }, new TextBlockParam { Text = instructions }]),
         };
 
-        return new MessageCreateParams
+        var built = new MessageCreateParams
         {
             Model = request.Model,
             System = systemParam,
             Messages = messages,
             // 필수요청사항으로 64K로 기본값을 설정합니다.
             MaxTokens = request.MaxTokens ?? 64000,
-            // Temperature/TopP/TopK are deliberately NOT forwarded: Anthropic deprecated them and
-            // models released after Claude Opus 4.6 reject any value with a 400. Mapping them would
-            // turn a silent no-op into a hard request failure, which is worse than ignoring them.
+            // Temperature/TopP/TopK are added below (WithSamplingParameters), only for a model that accepts them.
             StopSequences = request.StopSequences?.ToList(),
             Tools = tools?.Count > 0 ? tools : null,
             // 다중 함수명(FunctionToolChoice.Names.Count > 1)은 Anthropic wire에 "이 N개 중 하나 강제"에
@@ -737,6 +735,47 @@ public class AnthropicMessageGenerator : IMessageGenerator
                 _ => null,
             },
         };
+
+        return WithSamplingParameters(built, request, capabilities, warnings);
+    }
+
+    /// <summary>
+    /// The caller's <c>temperature</c> / <c>top_p</c> / <c>top_k</c> on a model that accepts them
+    /// (<see cref="AnthropicModelCapabilities.SupportsSamplingParameters"/>). Anthropic deprecated the three and models released
+    /// after Claude Opus 4.6 answer any value with a 400, so for every other model they are left out and, when the caller set
+    /// one, the response says so. The SDK's typed request has no members for them: they are added to its raw body.
+    /// </summary>
+    private static MessageCreateParams WithSamplingParameters(
+        MessageCreateParams built,
+        MessageGenerationRequest request,
+        AnthropicModelCapabilities capabilities,
+        List<MessageWarning>? warnings)
+    {
+        if (request.Temperature is null && request.TopP is null && request.TopK is null)
+            return built;
+
+        if (!capabilities.SupportsSamplingParameters)
+        {
+            var leftOut = new List<string>(3);
+            if (request.Temperature is not null) leftOut.Add("temperature");
+            if (request.TopP is not null) leftOut.Add("top_p");
+            if (request.TopK is not null) leftOut.Add("top_k");
+            warnings?.Add(MessageWarning.SamplingParametersNotApplied(request.Model, leftOut));
+            return built;
+        }
+
+        var body = new Dictionary<string, JsonElement>(built.RawBodyData, StringComparer.Ordinal);
+        if (request.Temperature is { } temperature)
+            body["temperature"] = JsonSerializer.SerializeToElement(temperature);
+        if (request.TopP is { } topP)
+            body["top_p"] = JsonSerializer.SerializeToElement(topP);
+        if (request.TopK is { } topK)
+            body["top_k"] = JsonSerializer.SerializeToElement(topK);
+
+        return MessageCreateParams.FromRawUnchecked(
+            rawHeaderData: built.RawHeaderData,
+            rawQueryData: built.RawQueryData,
+            rawBodyData: body);
     }
 
     /// <summary>

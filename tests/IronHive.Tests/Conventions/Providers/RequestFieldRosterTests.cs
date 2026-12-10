@@ -46,9 +46,8 @@ public class RequestFieldRosterTests
             ["StopSequences"] = Carried, ["ThinkingEffort"] = Carried, ["ThinkingOutput"] = Carried,
             ["Tools"] = Carried, ["ToolChoice"] = Carried, ["OutputFormat"] = Carried,
             ["ExtraBody"] = Rejected, ["LogProbabilities"] = Rejected, ["Headers"] = Carried,
-            ["Temperature"] = Ignored("deprecated by Anthropic; newer models answer any value with 400"),
-            ["TopP"] = Ignored("deprecated by Anthropic; newer models answer any value with 400"),
-            ["TopK"] = Ignored("deprecated by Anthropic; newer models answer any value with 400"),
+            // Sent to a model that accepts them (AnthropicModelCapabilities.SupportsSamplingParameters); left out, with a warning, otherwise.
+            ["Temperature"] = Carried, ["TopP"] = Carried, ["TopK"] = Carried,
             ["AllowParallelToolCalls"] = Carried,
             ["StreamToolArguments"] = Carried,
         }),

@@ -92,13 +92,23 @@ public sealed record AnthropicModelCapabilities
     public bool SupportsXHighEffort { get; init; } = true;
 
     /// <summary>
+    /// 샘플링 값(<c>temperature</c> · <c>top_p</c> · <c>top_k</c>)을 받는지 여부. <c>true</c>이면 요청의 값을 그대로 싣고,
+    /// <c>false</c>이면 셋 다 싣지 않습니다(모델은 기본값으로 동작) — 호출자가 값을 넣었으면 응답에
+    /// <see cref="IronHive.Abstractions.Messages.MessageWarningCodes.SamplingParametersNotApplied"/> 경고가 실립니다.
+    /// 기본값 <c>false</c>: Claude Opus 4.6 뒤에 나온 모델은 어떤 값이든 400(«`temperature` is deprecated for this model.»)으로
+    /// 거절하므로, 표에 없는 새 모델은 받지 않는다고 봅니다. 소비자 항목(<see cref="AnthropicConfig.ModelCapabilities"/>)도 이 값을
+    /// 명시하지 않으면 <c>false</c>입니다.
+    /// </summary>
+    public bool SupportsSamplingParameters { get; init; }
+
+    /// <summary>
     /// 내장 표에 없는 모델의 정책 — 최신 세대와 같다고 가정합니다.
     /// </summary>
     public static AnthropicModelCapabilities Default { get; } = new();
 
     /// <summary>
     /// Models API 가 모델에 대해 알려 준 것(<c>capabilities.thinking.types</c> · <c>capabilities.effort</c>)을 정책으로 옮깁니다.
-    /// API 가 말하지 않는 값(강제 <c>tool_choice</c>)과 <paramref name="reported"/> 가 없는 답(게이트웨이)은 <paramref name="fallback"/> 의
+    /// API 가 말하지 않는 값(강제 <c>tool_choice</c> · 샘플링 값)과 <paramref name="reported"/> 가 없는 답(게이트웨이)은 <paramref name="fallback"/> 의
     /// 값 그대로입니다. 규칙은 <see cref="AnthropicModelFinder.FindCapabilitiesAsync"/> 에 있습니다.
     /// </summary>
     internal static AnthropicModelCapabilities FromReported(ModelCapabilities? reported, AnthropicModelCapabilities fallback)
@@ -179,7 +189,18 @@ public sealed record AnthropicModelCapabilities
         var table = new Dictionary<string, AnthropicModelCapabilities>(StringComparer.Ordinal);
 
         // Claude 4.x — budget-style thinking; forced tool choice supported.
-        var budget = new AnthropicModelCapabilities { ThinkingStyle = AnthropicThinkingStyle.Budget };
+        // Sampling parameters (temperature / top_p / top_k): models released after Claude Opus 4.6 answer any value with a 400
+        // («`temperature` is deprecated for this model.»), so only the rows below say true and every other row - and the default
+        // for a model the table does not know - says false.
+        //   Measured to accept (live requests with temperature 0 / 0.7 and top_p 0.9 answered 200): claude-opus-4-5,
+        //   claude-haiku-4-5, claude-opus-4-6, claude-sonnet-4-6.
+        //   Inferred from the vendor's statement, not measured: claude-sonnet-4, claude-sonnet-4-5, claude-opus-4,
+        //   claude-opus-4-1 (all released before Opus 4.6).
+        //   Measured to refuse (400): claude-fable-5 / 5-1 / 5-2, claude-opus-5 / 5-5, claude-sonnet-5 / 5-5, claude-haiku-5-5,
+        //   claude-opus-4-8, claude-opus-4-7.
+        // The legacy keys are prefixes: an id this table has no longer row for (a later `claude-opus-4-N`) would match
+        // `claude-opus-4` and be sent sampling values - such a model needs its own row, as 4-7 and 4-8 have.
+        var budget = new AnthropicModelCapabilities { ThinkingStyle = AnthropicThinkingStyle.Budget, SupportsSamplingParameters = true };
         foreach (var legacy in AnthropicHelper.LegacyModels)
         {
             table[legacy] = budget;
@@ -201,7 +222,9 @@ public sealed record AnthropicModelCapabilities
         // with Opus 4.7, so the 4.6 generation tops out at high. Sonnet 5.5 rejects disabled too (400, reported 2026-11-18, measured 2026-11-19) and
         // turns thinking off with `between_tools` - a row of its own, since the Sonnet 5 row is its shorter prefix.
         var canDisable = new AnthropicModelCapabilities { ThinkingOffStyle = AnthropicThinkingOffStyle.Disabled };
-        var canDisableNoXHigh = canDisable with { SupportsXHighEffort = false };
+        // The 4.6 generation still takes sampling values (measured); `canDisable` itself must not - Sonnet 5, Haiku 5.5 and
+        // Opus 4.7 / 4.8 share it and refuse them.
+        var canDisableNoXHigh = canDisable with { SupportsXHighEffort = false, SupportsSamplingParameters = true };
         table["claude-sonnet-5"] = canDisable;
         // Haiku 5.5 accepts forced tool choice and `disabled` thinking (Models API `thinking.types.disabled = true`; a live request with
         // `thinking: {type: "disabled"}` answered 200 on 2026-11-21) - before this row it fell to the LowEffort default and kept thinking on.
