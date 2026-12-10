@@ -51,14 +51,32 @@ public sealed record OpenAIModelCapabilities
 
     /// <summary>
     /// 모델 id 에 적용할 정책을 찾습니다. 소비자 항목(<paramref name="overrides"/>) → 내장 표 순으로, 각각
-    /// 정확 일치 → 가장 긴 접두 일치로 찾고, 어디에도 없으면 <see cref="Default"/>.
+    /// 정확 일치 → 가장 긴 접두 일치로 찾고, 어디에도 없으면 <see cref="Default"/>. 파인튜닝 id
+    /// (<c>ft:&lt;base&gt;:&lt;org&gt;:&lt;suffix&gt;:&lt;id&gt;</c>)는 그 id 자체에 맞는 소비자 항목이 없으면 기반 모델(<c>&lt;base&gt;</c>)로 찾습니다 —
+    /// 파인튜닝 모델은 기반 모델이 받는 것을 받습니다.
     /// </summary>
     public static OpenAIModelCapabilities Resolve(
         string model,
         IReadOnlyDictionary<string, OpenAIModelCapabilities>? overrides = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
-        return Match(model, overrides) ?? Match(model, BuiltIn) ?? Default;
+        if (Match(model, overrides) is { } own)
+            return own;
+
+        var known = FineTuneBase(model) ?? model;
+        return (known == model ? null : Match(known, overrides)) ?? Match(known, BuiltIn) ?? Default;
+    }
+
+    // "ft:gpt-4o-mini-2024-07-18:acme::abc" -> "gpt-4o-mini-2024-07-18"; null for an id that is not a fine-tune.
+    private static string? FineTuneBase(string model)
+    {
+        const string prefix = "ft:";
+        if (!model.StartsWith(prefix, StringComparison.Ordinal))
+            return null;
+
+        var end = model.IndexOf(':', prefix.Length);
+        var baseModel = end < 0 ? model[prefix.Length..] : model[prefix.Length..end];
+        return baseModel.Length == 0 ? null : baseModel;
     }
 
     /// <summary>

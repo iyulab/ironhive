@@ -114,4 +114,43 @@ public class OpenAIModelCapabilitiesTests
 
         WireEffort("gpt-4.1-mini", MessageThinkingEffort.Medium, overrides).Should().Be("high", "ties go to the higher value");
     }
+
+    // ---- fine-tuned models ----
+
+    [Theory]
+    [InlineData("ft:gpt-4o-mini-2024-07-18:acme::abc", "gpt-4o-mini-2024-07-18")]
+    [InlineData("ft:gpt-4.1-mini:acme:run-7:xyz", "gpt-4.1-mini")]
+    [InlineData("ft:gpt-5.4-pro", "gpt-5.4-pro")]
+    [InlineData("ft:o3:acme::abc", "o3")]
+    public void A_fine_tuned_id_takes_the_row_of_its_base_model(string fineTuned, string baseModel)
+        => OpenAIModelCapabilities.Resolve(fineTuned).Should().BeSameAs(OpenAIModelCapabilities.Resolve(baseModel));
+
+    [Fact]
+    public void A_fine_tune_of_a_model_without_reasoning_is_sent_no_effort()
+        => WireEffort("ft:gpt-4o-mini-2024-07-18:acme::abc", MessageThinkingEffort.High).Should().BeNull();
+
+    [Theory]
+    [InlineData("gpt-4o:custom")]
+    [InlineData("acme:gpt-4o")]
+    [InlineData("ft:")]
+    public void An_id_with_a_colon_that_is_not_a_fine_tune_is_resolved_as_it_is(string model)
+    {
+        var expected = model.StartsWith("gpt-4", StringComparison.Ordinal)
+            ? OpenAIModelCapabilities.Resolve("gpt-4o")
+            : OpenAIModelCapabilities.Default;
+
+        OpenAIModelCapabilities.Resolve(model).Should().BeSameAs(expected);
+    }
+
+    [Fact]
+    public void A_consumer_row_for_the_fine_tuned_id_itself_or_for_its_base_wins()
+    {
+        var exact = new OpenAIModelCapabilities { ReasoningEfforts = ["low"] };
+        var onBase = new OpenAIModelCapabilities { ReasoningEfforts = ["high"] };
+
+        OpenAIModelCapabilities.Resolve("ft:gpt-4o-mini:acme::abc",
+            new Dictionary<string, OpenAIModelCapabilities> { ["ft:gpt-4o-mini:acme"] = exact, ["gpt-4o-mini"] = onBase }).Should().BeSameAs(exact);
+        OpenAIModelCapabilities.Resolve("ft:gpt-4o-mini:acme::abc",
+            new Dictionary<string, OpenAIModelCapabilities> { ["gpt-4o-mini"] = onBase }).Should().BeSameAs(onBase);
+    }
 }
