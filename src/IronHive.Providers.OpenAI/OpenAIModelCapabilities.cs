@@ -30,6 +30,16 @@ public sealed record OpenAIModelCapabilities
     public IReadOnlyList<string>? ReasoningEfforts { get; init; } = ["none", "low", "medium", "high", "xhigh"];
 
     /// <summary>
+    /// 샘플링 값(<c>temperature</c> · <c>top_p</c>)을 받는지 여부. <c>true</c>이면 요청의 값을 그대로 싣고, <c>false</c>이면 둘 다
+    /// 싣지 않습니다(모델은 기본값으로 동작) — 호출자가 값을 넣었으면 응답에
+    /// <see cref="MessageWarningCodes.SamplingParametersNotApplied"/> 경고가 실립니다. 기본값 <c>false</c>: 추론 세대 모델은
+    /// 기본값이 아닌 값을 400(«Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) is
+    /// supported.» · «Unsupported parameter: 'top_p' is not supported with this model.»)으로 거절하므로, 표에 없는 새 모델은 받지
+    /// 않는다고 봅니다. 소비자 항목(<see cref="OpenAIConfig.ModelCapabilities"/>)도 이 값을 명시하지 않으면 <c>false</c>입니다.
+    /// </summary>
+    public bool SupportsSamplingParameters { get; init; }
+
+    /// <summary>
     /// 내장 표에 없는 모델의 정책 — 최신 세대와 같다고 가정합니다.
     /// </summary>
     public static OpenAIModelCapabilities Default { get; } = new();
@@ -112,10 +122,19 @@ public sealed record OpenAIModelCapabilities
     private static Dictionary<string, OpenAIModelCapabilities> BuildBuiltIn()
     {
         var oSeries = new OpenAIModelCapabilities { ReasoningEfforts = ["low", "medium", "high"] };
+        // Sampling parameters (temperature / top_p): the reasoning generations run only at their default sampling and answer any
+        // other value with a 400, so only the rows that say so are true and every other row - and the default for a model the
+        // table does not know - is false.
+        //   Measured: gpt-6.1-sol and gpt-6-astra refuse temperature 0 / 0.7 and top_p 0.9 (400); gpt-4o-mini accepts them (200).
+        //   Inferred, not measured (listed for a live probe): the rest of the gpt-4 family, gpt-3.5 and chatgpt-4o as accepting
+        //   (the generations without reasoning); gpt-5 / gpt-5.x, the other gpt-6 ids and the o-series as refusing.
         return new Dictionary<string, OpenAIModelCapabilities>(StringComparer.Ordinal)
         {
             // gpt-4o / gpt-4.1 — "Unsupported parameter: 'reasoning.effort' is not supported with this model."
-            ["gpt-4"] = new() { ReasoningEfforts = null },
+            ["gpt-4"] = new() { ReasoningEfforts = null, SupportsSamplingParameters = true },
+            // Rows for the sampling fact only: the reasoning set stays the default one these ids had before the rows existed.
+            ["gpt-3.5"] = new() { SupportsSamplingParameters = true },
+            ["chatgpt-4o"] = new() { SupportsSamplingParameters = true },
             // gpt-5 / gpt-5-mini / gpt-5-nano (original generation) — no none, no xhigh.
             ["gpt-5"] = new() { ReasoningEfforts = ["minimal", "low", "medium", "high"] },
             // gpt-5.x — the latest generation's set unless a narrower row below matches.

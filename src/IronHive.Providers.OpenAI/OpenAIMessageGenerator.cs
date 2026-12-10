@@ -91,6 +91,7 @@ public class OpenAIMessageGenerator : IMessageGenerator
     {
         RejectUnsupported(request);
         var options = BuildOptions(request, _capabilityOverrides);
+        var warnings = SamplingWarnings(request, _capabilityOverrides);
         using var headers = RequestHeadersScope.Begin(ResolveRequestHeaders(request));
         var result = await _client.CreateResponseAsync(options, cancellationToken)
             .MapException(ex => OpenAIExceptionMapper.Map(ex, cancellationToken));
@@ -166,6 +167,7 @@ public class OpenAIMessageGenerator : IMessageGenerator
         {
             ResponseId = response.Id,
             DoneReason = reason,
+            Warnings = warnings,
             Message = new IronHiveMessage
             {
                 Role = IronHiveMessageRole.Assistant,
@@ -187,6 +189,7 @@ public class OpenAIMessageGenerator : IMessageGenerator
         RejectUnsupported(request);
         var options = BuildOptions(request, _capabilityOverrides);
         options.StreamingEnabled = true;
+        var warnings = SamplingWarnings(request, _capabilityOverrides);
         // The SDK sends the request on the first read below, inside this iteration — the scope covers it.
         using var headers = RequestHeadersScope.Begin(ResolveRequestHeaders(request));
 
@@ -369,12 +372,12 @@ public class OpenAIMessageGenerator : IMessageGenerator
                     };
                 }
                 finished = true;
-                yield return DoneFrame(incomplete.Response, reason);
+                yield return DoneFrame(incomplete.Response, reason, warnings);
             }
             else if (update is StreamingResponseCompletedUpdate completed)
             {
                 finished = true;
-                yield return DoneFrame(completed.Response, reason);
+                yield return DoneFrame(completed.Response, reason, warnings);
             }
         }
 
@@ -410,10 +413,12 @@ public class OpenAIMessageGenerator : IMessageGenerator
         return kept;
     }
 
-    private static StreamingMessageDoneResponse DoneFrame(ResponseResult response, MessageDoneReason reason) => new()
+    private static StreamingMessageDoneResponse DoneFrame(
+        ResponseResult response, MessageDoneReason reason, IReadOnlyList<MessageWarning>? warnings) => new()
     {
         ResponseId = response.Id,
         DoneReason = reason,
+        Warnings = warnings,
         Model = response.Model,
         TokenUsage = UsageOf(response),
         Timestamp = response.CreatedAt.UtcDateTime,
@@ -450,6 +455,26 @@ public class OpenAIMessageGenerator : IMessageGenerator
         return doc.RootElement.GetProperty("input_tokens").GetInt32();
     }
 
+    /// <summary>
+    /// What <see cref="BuildOptions"/> left out of the request although the caller set it: one
+    /// <see cref="MessageWarningCodes.SamplingParametersNotApplied"/> entry naming the sampling parameters the model does not
+    /// accept (<see cref="OpenAIModelCapabilities.SupportsSamplingParameters"/>), or null when nothing the caller set was left out.
+    /// </summary>
+    internal static IReadOnlyList<MessageWarning>? SamplingWarnings(
+        MessageGenerationRequest request,
+        IReadOnlyDictionary<string, OpenAIModelCapabilities>? capabilityOverrides)
+    {
+        if (request.Temperature is null && request.TopP is null)
+            return null;
+        if (OpenAIModelCapabilities.Resolve(request.Model, capabilityOverrides).SupportsSamplingParameters)
+            return null;
+
+        var leftOut = new List<string>(2);
+        if (request.Temperature is not null) leftOut.Add("temperature");
+        if (request.TopP is not null) leftOut.Add("top_p");
+        return [MessageWarning.SamplingParametersNotApplied(request.Model, leftOut)];
+    }
+
     internal static CreateResponseOptions BuildOptions(
         MessageGenerationRequest request,
         IReadOnlyDictionary<string, OpenAIModelCapabilities>? capabilityOverrides)
@@ -467,15 +492,22 @@ public class OpenAIMessageGenerator : IMessageGenerator
         if (request.MaxTokens.HasValue)
             options.MaxOutputTokenCount = request.MaxTokens.Value;
 
-        if (request.Temperature.HasValue)
-            options.Temperature = request.Temperature.Value;
+        var capabilities = OpenAIModelCapabilities.Resolve(request.Model, capabilityOverrides);
 
-        if (request.TopP.HasValue)
-            options.TopP = request.TopP.Value;
+        // A model that runs only at its default sampling answers any other temperature / top_p with a 400: the values go to the
+        // models that accept them and stay out otherwise (SamplingWarnings then says so in the response).
+        if (capabilities.SupportsSamplingParameters)
+        {
+            if (request.Temperature.HasValue)
+                options.Temperature = request.Temperature.Value;
+
+            if (request.TopP.HasValue)
+                options.TopP = request.TopP.Value;
+        }
 
         // 노력도는 모델이 받는 값으로 번역합니다 — gpt-5.1+ 는 minimal 을, gpt-5/5.1/o 계열은 xhigh 를, gpt-4 계열은
         // reasoning 자체를 400 으로 거부합니다. None 은 「보내지 않음」이 아니라 「꺼 달라」(none, 없으면 최저)입니다.
-        var wireEffort = OpenAIModelCapabilities.Resolve(request.Model, capabilityOverrides).ToWireEffort(request.ThinkingEffort);
+        var wireEffort = capabilities.ToWireEffort(request.ThinkingEffort);
         if (wireEffort is not null)
         {
             options.ReasoningOptions = new ResponseReasoningOptions

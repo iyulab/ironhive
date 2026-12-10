@@ -134,6 +134,8 @@ var localConfig = new OpenAICompatibleConfig
 
 gpt-5 이하 행은 2026-09-17, gpt-6 행은 2026-11-19 `POST /v1/responses` 값 검증 오류 원문으로 실측했다(`none` 은 gpt-6-astra · gpt-6.1-sol · gpt-6.2-* 에서 400 «Supported values are: low … max», gpt-6-sol · luna · 6.1-terra 에서 200).
 
+**샘플링 값(`temperature` · `top_p`)은 받는 모델에만 싣는다** — `OpenAIModelCapabilities.SupportsSamplingParameters`. 추론 세대 모델은 기본 샘플링으로만 돌고 다른 값은 400 이다(«Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) is supported.» · «Unsupported parameter: 'top_p' is not supported with this model.»). 내장 표는 `gpt-4` 계열 · `gpt-3.5` · `chatgpt-4o` 만 `true` 이고, gpt-5 / gpt-5.x · gpt-6 · o 계열과 표에 없는 모델(기본값)은 `false` 다 — `gpt-4o-mini`(받음) · `gpt-6.1-sol` · `gpt-6-astra`(거절)는 실측, 나머지 행은 세대에서 옮긴 것이다. `false` 면 값을 싣지 않고, 호출자가 값을 넣었으면 응답에 경고 `sampling_parameters_not_applied` 가 실린다(아래 «공급자가 한 일을 응답이 알린다»). `OpenAIConfig.ModelCapabilities` 로 덮어쓸 수 있다 — 소비자 항목이 이 값을 적지 않으면 `false` 다. `TopK` 는 Responses API 에 없어 이전처럼 싣지 않는다(경고 대상이 아니다).
+
 ### 지원 기능
 
 - Responses API
