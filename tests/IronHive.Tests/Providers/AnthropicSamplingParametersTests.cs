@@ -9,7 +9,7 @@ namespace IronHive.Tests.Providers;
 /// <summary>
 /// Anthropic deprecated <c>temperature</c> / <c>top_p</c> / <c>top_k</c>: models released after Claude Opus 4.6 answer any value
 /// with a 400 («`temperature` is deprecated for this model.»), while the older ones still apply them. The generator forwards the
-/// caller's values to a model that accepts them and leaves them out for every other model - and then says so in the response,
+/// caller's values to a model that accepts them (temperature or top_p, not both; none next to thinking) and leaves them out for every other model - and then says so in the response,
 /// instead of failing the call or dropping the value without a word.
 /// </summary>
 public class AnthropicSamplingParametersTests
@@ -92,16 +92,48 @@ public class AnthropicSamplingParametersTests
     {
         var warnings = new List<MessageWarning>();
 
-        var req = Generator().ToMessageCreateParams(Request(model, temperature: 0f, topP: 0.9f, topK: 40), warnings);
+        var req = Generator().ToMessageCreateParams(Request(model, temperature: 0f, topK: 40), warnings);
 
         req.RawBodyData["temperature"].GetSingle().Should().Be(0f);
-        req.RawBodyData["top_p"].GetSingle().Should().Be(0.9f);
         req.RawBodyData["top_k"].GetInt32().Should().Be(40);
+        req.RawBodyData.ContainsKey("top_p").Should().BeFalse();
         warnings.Should().BeEmpty();
         // The rest of the request is what it was.
         req.MaxTokens.Should().Be(64);
         req.Messages.Should().ContainSingle();
         req.RawBodyData["model"].GetString().Should().Be(model);
+    }
+
+    [Theory]
+    [InlineData("claude-sonnet-4-6")]
+    [InlineData("claude-opus-4-5")]
+    public void A_top_p_alone_or_next_to_a_top_k_is_sent(string model)
+    {
+        var warnings = new List<MessageWarning>();
+
+        var req = Generator().ToMessageCreateParams(Request(model, topP: 0.9f, topK: 40), warnings);
+
+        req.RawBodyData["top_p"].GetSingle().Should().Be(0.9f);
+        req.RawBodyData["top_k"].GetInt32().Should().Be(40);
+        warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("claude-sonnet-4-6")]
+    [InlineData("claude-haiku-4-5")]
+    public void When_both_temperature_and_top_p_are_set_temperature_goes_and_top_p_stays_out_with_a_warning(string model)
+    {
+        // «`temperature` and `top_p` cannot both be specified for this model. Please use only one.»
+        var warnings = new List<MessageWarning>();
+
+        var req = Generator().ToMessageCreateParams(Request(model, temperature: 0f, topP: 0.9f, topK: 40), warnings);
+
+        req.RawBodyData["temperature"].GetSingle().Should().Be(0f);
+        req.RawBodyData["top_k"].GetInt32().Should().Be(40);
+        req.RawBodyData.ContainsKey("top_p").Should().BeFalse();
+        var warning = warnings.Should().ContainSingle().Which;
+        warning.Code.Should().Be(MessageWarningCodes.SamplingParametersNotApplied);
+        warning.Message.Should().Contain("does not accept top_p together with temperature").And.Contain("only one of the two");
     }
 
     [Fact]
@@ -261,7 +293,7 @@ public class AnthropicSamplingParametersTests
             ApiKey = "test-key",
             HttpClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan },
         });
-        var request = Request(model, temperature: 0f, topP: 0.9f, topK: 40);
+        var request = Request(model, temperature: 0f, topK: 40);
 
         var buffered = await generator.GenerateMessageAsync(request, Ct);
         var frames = new List<StreamingMessageResponse>();
@@ -273,14 +305,88 @@ public class AnthropicSamplingParametersTests
         {
             var body = JsonNode.Parse(sent)!.AsObject();
             body["temperature"]!.GetValue<float>().Should().Be(0f);
-            body["top_p"]!.GetValue<float>().Should().Be(0.9f);
             body["top_k"]!.GetValue<int>().Should().Be(40);
-            body["max_tokens"]!.GetValue<int>().Should().Be(64, "the rest of the body is still sent");
-            body["messages"]!.AsArray().Should().ContainSingle();
+            body.ContainsKey("top_p").Should().BeFalse();
         }
 
         buffered.Warnings.Should().BeNull();
         frames.OfType<StreamingMessageDoneResponse>().Single().Warnings.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Adding_the_values_neither_drops_nor_repeats_anything_else_in_the_body()
+    {
+        const string model = "claude-sonnet-4-6";
+        var handler = new StubHttpHandler(MessageJson(model), MessageSse(model));
+        using var generator = Generator(new AnthropicConfig
+        {
+            ApiKey = "test-key",
+            HttpClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan },
+        });
+        MessageGenerationRequest Full(float? temperature, int? topK) => new()
+        {
+            Model = model,
+            MaxTokens = 64,
+            System = "Be terse.",
+            StopSequences = ["END"],
+            Temperature = temperature,
+            TopK = topK,
+            Messages = [IronHive.Abstractions.Messages.Message.User("Hi")],
+        };
+
+        // Without and with the values, buffered then streaming.
+        foreach (var request in new[] { Full(null, null), Full(0.3f, 40) })
+        {
+            await generator.GenerateMessageAsync(request, Ct);
+            await foreach (var _ in generator.GenerateStreamingMessageAsync(request, Ct)) { }
+        }
+
+        handler.Requests.Should().HaveCount(4);
+        for (var path = 0; path < 2; path++)
+        {
+            var raw = handler.Requests[path + 2].Body;
+            var plain = JsonNode.Parse(handler.Requests[path].Body)!.AsObject();
+            var with = JsonNode.Parse(raw)!.AsObject();
+
+            with["temperature"]!.GetValue<float>().Should().Be(0.3f);
+            with["top_k"]!.GetValue<int>().Should().Be(40);
+            raw.Split("\"temperature\"").Should().HaveCount(2, "the key is written once");
+            raw.Split("\"max_tokens\"").Should().HaveCount(2, "no other key is written twice");
+
+            with.Remove("temperature");
+            with.Remove("top_k");
+            JsonNode.DeepEquals(with, plain).Should().BeTrue("everything else in the body is what it is without the values");
+            plain.Select(p => p.Key).Should().Contain(["model", "max_tokens", "messages", "system", "stop_sequences"]);
+        }
+    }
+
+    [Fact]
+    public async Task A_top_p_left_out_next_to_temperature_is_reported_on_both_paths()
+    {
+        const string model = "claude-sonnet-4-6";
+        var handler = new StubHttpHandler(MessageJson(model), MessageSse(model));
+        using var generator = Generator(new AnthropicConfig
+        {
+            ApiKey = "test-key",
+            HttpClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan },
+        });
+        var request = Request(model, temperature: 0f, topP: 0.9f);
+
+        var buffered = await generator.GenerateMessageAsync(request, Ct);
+        var frames = new List<StreamingMessageResponse>();
+        await foreach (var frame in generator.GenerateStreamingMessageAsync(request, Ct))
+            frames.Add(frame);
+
+        foreach (var (_, sent) in handler.Requests)
+        {
+            var body = JsonNode.Parse(sent)!.AsObject();
+            body["temperature"]!.GetValue<float>().Should().Be(0f);
+            body.ContainsKey("top_p").Should().BeFalse();
+        }
+
+        buffered.Warnings.Should().ContainSingle().Which.Message.Should().Contain("top_p together with temperature");
+        frames.OfType<StreamingMessageDoneResponse>().Single().Warnings
+            .Should().ContainSingle().Which.Message.Should().Contain("top_p together with temperature");
     }
 
     [Fact]

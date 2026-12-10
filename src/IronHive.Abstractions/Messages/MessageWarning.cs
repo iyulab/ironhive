@@ -32,15 +32,27 @@ public sealed record MessageWarning(string Code, string Message)
     /// </summary>
     /// <param name="model">요청의 모델 id.</param>
     /// <param name="parameters">싣지 않은 값의 wire 이름(<c>temperature</c> · <c>top_p</c> · <c>top_k</c>).</param>
-    /// <param name="whileThinking">모델 자체는 값을 받지만 이 요청이 생각을 켜서 실을 수 없었을 때 <c>true</c>.</param>
+    /// <param name="condition">
+    /// 모델이 값을 아예 받지 않는 것이 아니라 이 요청의 조건에서만 받지 않을 때, 그 조건(영문 구 —
+    /// <see cref="WhileThinking"/> · <see cref="TogetherWithTemperature"/>). 없으면 <see langword="null"/>.
+    /// </param>
     public static MessageWarning SamplingParametersNotApplied(
-        string model, IReadOnlyList<string> parameters, bool whileThinking = false)
+        string model, IReadOnlyList<string> parameters, string? condition = null)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         return new(MessageWarningCodes.SamplingParametersNotApplied,
-            $"The model '{model}' does not accept {string.Join(", ", parameters)}{(whileThinking ? " while thinking is on" : "")}: " +
-            $"the request was sent without {(parameters.Count == 1 ? "it" : "them")}, and the model ran at its default sampling settings.");
+            $"The model '{model}' does not accept {string.Join(", ", parameters)}{(condition is null ? "" : " " + condition)}: " +
+            $"the request was sent without {(parameters.Count == 1 ? "it" : "them")}, so the model used its default there.");
     }
+
+    /// <summary><see cref="SamplingParametersNotApplied"/> 의 조건 — 생각을 켠 요청은 샘플링 값을 받지 않습니다.</summary>
+    public const string WhileThinking = "while thinking is on";
+
+    /// <summary>
+    /// <see cref="SamplingParametersNotApplied"/> 의 조건 — <c>temperature</c> 와 <c>top_p</c> 중 하나만 받는 모델에 둘 다 넣어
+    /// <c>top_p</c> 를 뺐습니다.
+    /// </summary>
+    public const string TogetherWithTemperature = "together with temperature (it takes only one of the two)";
 }
 
 /// <summary><see cref="MessageWarning.Code"/> 값.</summary>

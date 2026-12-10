@@ -754,9 +754,11 @@ public class AnthropicMessageGenerator : IMessageGenerator
         if (request.Temperature is null && request.TopP is null && request.TopK is null)
             return built;
 
-        // A request that thinks takes no sampling value either, on any model: the vendor's extended-thinking rules refuse a
-        // temperature or top_k next to thinking and narrow top_p. The values stay out of such a request rather than turn a
-        // call that used to succeed into a 400. A request whose thinking is off (None, or a budget that did not fit) carries them.
+        // A request that thinks takes no sampling value either, on any model (measured on claude-haiku-4-5, claude-opus-4-5,
+        // claude-sonnet-4-6 and claude-opus-4-6, with `enabled` and with `adaptive` thinking): temperature 0 is a 400
+        // («may only be set to 1 when thinking is enabled»), top_p 0.9 is a 400 («must be >= 0.95 or unset») and top_k is a 400
+        // («must be unset»). The values stay out of such a request rather than turn a call that used to succeed into a 400.
+        // A request whose thinking is off (None, or a budget that did not fit) carries them.
         var thinks = request.ThinkingEffort is not null and not MessageThinkingEffort.None && built.Thinking is not null;
         if (!capabilities.SupportsSamplingParameters || thinks)
         {
@@ -765,17 +767,27 @@ public class AnthropicMessageGenerator : IMessageGenerator
             if (request.TopP is not null) leftOut.Add("top_p");
             if (request.TopK is not null) leftOut.Add("top_k");
             warnings?.Add(MessageWarning.SamplingParametersNotApplied(
-                request.Model, leftOut, whileThinking: capabilities.SupportsSamplingParameters));
+                request.Model, leftOut, capabilities.SupportsSamplingParameters ? MessageWarning.WhileThinking : null));
             return built;
         }
 
         var body = new Dictionary<string, JsonElement>(built.RawBodyData, StringComparer.Ordinal);
         if (request.Temperature is { } temperature)
             body["temperature"] = JsonSerializer.SerializeToElement(temperature);
-        if (request.TopP is { } topP)
-            body["top_p"] = JsonSerializer.SerializeToElement(topP);
         if (request.TopK is { } topK)
             body["top_k"] = JsonSerializer.SerializeToElement(topK);
+
+        // These models take temperature or top_p, not both (measured on the same four: «`temperature` and `top_p` cannot both
+        // be specified for this model. Please use only one.»); each alone, and either next to top_k, is a 200. When the caller
+        // set both, temperature goes and top_p stays out, and the response says so.
+        if (request.TopP is { } topP)
+        {
+            if (request.Temperature is null)
+                body["top_p"] = JsonSerializer.SerializeToElement(topP);
+            else
+                warnings?.Add(MessageWarning.SamplingParametersNotApplied(
+                    request.Model, ["top_p"], MessageWarning.TogetherWithTemperature));
+        }
 
         return MessageCreateParams.FromRawUnchecked(
             rawHeaderData: built.RawHeaderData,
