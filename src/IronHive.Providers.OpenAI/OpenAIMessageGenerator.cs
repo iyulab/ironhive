@@ -466,13 +466,16 @@ public class OpenAIMessageGenerator : IMessageGenerator
     {
         if (request.Temperature is null && request.TopP is null)
             return null;
-        if (OpenAIModelCapabilities.Resolve(request.Model, capabilityOverrides).SupportsSamplingParameters)
+        var capabilities = OpenAIModelCapabilities.Resolve(request.Model, capabilityOverrides);
+        if (capabilities.CarriesSamplingParameters(capabilities.ToWireEffort(request.ThinkingEffort)))
             return null;
 
         var leftOut = new List<string>(2);
         if (request.Temperature is not null) leftOut.Add("temperature");
         if (request.TopP is not null) leftOut.Add("top_p");
-        return [MessageWarning.SamplingParametersNotApplied(request.Model, leftOut)];
+        // A model that takes the values was refused them by this request's reasoning, not by the model.
+        return [MessageWarning.SamplingParametersNotApplied(
+            request.Model, leftOut, capabilities.SupportsSamplingParameters ? MessageWarning.WhileThinking : null)];
     }
 
     internal static CreateResponseOptions BuildOptions(
@@ -494,9 +497,14 @@ public class OpenAIMessageGenerator : IMessageGenerator
 
         var capabilities = OpenAIModelCapabilities.Resolve(request.Model, capabilityOverrides);
 
-        // A model that runs only at its default sampling answers any other temperature / top_p with a 400: the values go to the
-        // models that accept them and stay out otherwise (SamplingWarnings then says so in the response).
-        if (capabilities.SupportsSamplingParameters)
+        // 노력도는 모델이 받는 값으로 번역합니다 — gpt-5.1+ 는 minimal 을, gpt-5/5.1/o 계열은 xhigh 를, gpt-4 계열은
+        // reasoning 자체를 400 으로 거부합니다. None 은 「보내지 않음」이 아니라 「꺼 달라」(none, 없으면 최저)입니다.
+        var wireEffort = capabilities.ToWireEffort(request.ThinkingEffort);
+
+        // A model that runs only at its default sampling answers any other temperature / top_p with a 400, and so does a
+        // model that takes them once the request reasons: the values go only where the model and the effort actually put on
+        // the wire accept them, and stay out otherwise (SamplingWarnings then says so in the response).
+        if (capabilities.CarriesSamplingParameters(wireEffort))
         {
             if (request.Temperature.HasValue)
                 options.Temperature = request.Temperature.Value;
@@ -505,9 +513,6 @@ public class OpenAIMessageGenerator : IMessageGenerator
                 options.TopP = request.TopP.Value;
         }
 
-        // 노력도는 모델이 받는 값으로 번역합니다 — gpt-5.1+ 는 minimal 을, gpt-5/5.1/o 계열은 xhigh 를, gpt-4 계열은
-        // reasoning 자체를 400 으로 거부합니다. None 은 「보내지 않음」이 아니라 「꺼 달라」(none, 없으면 최저)입니다.
-        var wireEffort = capabilities.ToWireEffort(request.ThinkingEffort);
         if (wireEffort is not null)
         {
             options.ReasoningOptions = new ResponseReasoningOptions

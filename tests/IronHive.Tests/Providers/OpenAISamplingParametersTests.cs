@@ -28,37 +28,98 @@ public class OpenAISamplingParametersTests
 
     // ---- the table ----
 
-    [Theory]
-    [InlineData("gpt-4o-mini")] // measured
-    [InlineData("gpt-4o")]
-    [InlineData("gpt-4.1-mini")]
-    [InlineData("gpt-3.5-turbo")]
-    [InlineData("chatgpt-4o-latest")]
-    public void A_model_without_reasoning_accepts_sampling_parameters(string model)
-        => OpenAIModelCapabilities.Resolve(model).SupportsSamplingParameters.Should().BeTrue();
+    // The record of the measurement (/v1/responses, temperature 0 and top_p 0.9, each alone): every id that was probed, and
+    // what it answered. "always" = 200 at any setting; "reasoning-off" = 200 with reasoning.effort none and with no reasoning
+    // field, 400 at low / medium / high; "never" = 400.
+    public static TheoryData<string, string> Measured => new()
+    {
+        { "gpt-4.1", "always" }, { "gpt-4.1-mini", "always" }, { "gpt-4o", "always" }, { "gpt-4o-mini", "always" },
+        { "gpt-5.1", "reasoning-off" }, { "gpt-5.2", "reasoning-off" }, { "gpt-5.4", "reasoning-off" },
+        { "gpt-5.4-mini", "reasoning-off" }, { "gpt-5.4-nano", "reasoning-off" },
+        { "gpt-5", "never" }, { "gpt-5-mini", "never" }, { "gpt-5-nano", "never" }, { "gpt-5-pro", "never" },
+        { "gpt-5.2-pro", "never" }, { "gpt-5.4-pro", "never" }, { "gpt-5.5", "never" }, { "gpt-5.5-pro", "never" },
+        { "gpt-5.6-luna", "never" }, { "gpt-5.6-sol", "never" }, { "gpt-5.6-terra", "never" },
+        { "gpt-6-astra", "never" }, { "gpt-6-luna", "never" }, { "gpt-6-sol", "never" },
+        { "gpt-6.1-sol", "never" }, { "gpt-6.1-terra", "never" }, { "gpt-6.2-astra", "never" }, { "gpt-6.2-sol", "never" },
+        { "gpt-6-astra-healthcare", "never" }, { "gpt-6.1-sol-healthcare", "never" }, { "gpt-6.2-sol-healthcare", "never" },
+        { "o3", "never" }, { "o3-pro", "never" },
+    };
 
     [Theory]
-    [InlineData("gpt-6.1-sol")] // measured
-    [InlineData("gpt-6-astra")] // measured
-    [InlineData("gpt-6.2-sol")]
-    [InlineData("gpt-6-luna")]
-    [InlineData("gpt-5")]
-    [InlineData("gpt-5-mini")]
-    [InlineData("gpt-5.1")]
-    [InlineData("gpt-5.5")]
-    [InlineData("gpt-5.6-luna")]
-    [InlineData("o3")]
-    [InlineData("o4-mini")]
+    [MemberData(nameof(Measured))]
+    public void Each_measured_model_is_sent_sampling_values_exactly_where_it_answered_200(string model, string measured)
+    {
+        bool Sent(MessageThinkingEffort? effort)
+        {
+            var request = Request(model, temperature: 0f, topP: 0.9f);
+            request.ThinkingEffort = effort;
+            var options = OpenAIMessageGenerator.BuildOptions(request, null);
+            var sent = options.Temperature is not null;
+            (options.TopP is not null).Should().Be(sent, "temperature and top_p go together");
+            (OpenAIMessageGenerator.SamplingWarnings(request, null) is null).Should().Be(sent, "a value left out is reported, a value sent is not");
+            return sent;
+        }
+
+        var reasoningOff = new[] { Sent(null), Sent(MessageThinkingEffort.None) };
+        var reasoningOn = new[] { Sent(MessageThinkingEffort.Low), Sent(MessageThinkingEffort.Medium), Sent(MessageThinkingEffort.High) };
+
+        switch (measured)
+        {
+            case "always":
+                reasoningOff.Concat(reasoningOn).Should().AllBeEquivalentTo(true);
+                break;
+            case "reasoning-off":
+                reasoningOff.Should().AllBeEquivalentTo(true);
+                reasoningOn.Should().AllBeEquivalentTo(false);
+                break;
+            default:
+                reasoningOff.Concat(reasoningOn).Should().AllBeEquivalentTo(false);
+                break;
+        }
+    }
+
+    [Theory]
     [InlineData("gpt-7")]
-    public void A_reasoning_model_and_one_the_table_does_not_know_do_not(string model)
+    [InlineData("o4-mini")]
+    [InlineData("gpt-3.5-turbo")]
+    [InlineData("chatgpt-4o-latest")]
+    public void A_model_that_was_not_measured_is_sent_none(string model)
         => OpenAIModelCapabilities.Resolve(model).SupportsSamplingParameters.Should().BeFalse();
 
     [Fact]
-    public void The_rows_added_for_the_fact_keep_the_reasoning_set_those_ids_had()
+    public void A_request_that_reasons_on_a_model_that_takes_the_values_says_reasoning_is_why()
     {
-        OpenAIModelCapabilities.Resolve("gpt-3.5-turbo").ReasoningEfforts.Should().Equal(OpenAIModelCapabilities.Default.ReasoningEfforts!);
-        OpenAIModelCapabilities.Resolve("chatgpt-4o-latest").ReasoningEfforts.Should().Equal(OpenAIModelCapabilities.Default.ReasoningEfforts!);
-        OpenAIModelCapabilities.Resolve("gpt-4o").ReasoningEfforts.Should().BeNull();
+        var request = Request("gpt-5.4", temperature: 0f);
+        request.ThinkingEffort = MessageThinkingEffort.High;
+
+        OpenAIMessageGenerator.BuildOptions(request, null).Temperature.Should().BeNull();
+        var warning = OpenAIMessageGenerator.SamplingWarnings(request, null).Should().ContainSingle().Which;
+        warning.Message.Should().Contain("temperature").And.Contain(MessageWarning.WhileThinking);
+    }
+
+    [Fact]
+    public void The_decision_follows_the_effort_put_on_the_wire_not_the_one_requested()
+    {
+        // A consumer row whose model cannot turn reasoning off: None goes out as its lowest effort, so the request reasons.
+        var overrides = new Dictionary<string, OpenAIModelCapabilities>
+        {
+            ["custom"] = new() { ReasoningEfforts = ["low", "high"], SupportsSamplingParameters = true },
+        };
+        var request = Request("custom", temperature: 0f);
+        request.ThinkingEffort = MessageThinkingEffort.None;
+
+        OpenAIMessageGenerator.BuildOptions(request, overrides).Temperature.Should().BeNull();
+        OpenAIMessageGenerator.SamplingWarnings(request, overrides).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void On_a_model_that_never_takes_them_the_warning_does_not_blame_reasoning()
+    {
+        var request = Request("gpt-6.1-sol", temperature: 0f);
+        request.ThinkingEffort = MessageThinkingEffort.High;
+
+        OpenAIMessageGenerator.SamplingWarnings(request, null).Should().ContainSingle()
+            .Which.Message.Should().NotContain("thinking");
     }
 
     // ---- the request ----

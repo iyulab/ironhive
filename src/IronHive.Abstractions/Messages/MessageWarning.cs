@@ -45,7 +45,10 @@ public sealed record MessageWarning(string Code, string Message)
             $"the request was sent without {(parameters.Count == 1 ? "it" : "them")}, so the model used its default there.");
     }
 
-    /// <summary><see cref="SamplingParametersNotApplied"/> 의 조건 — 생각을 켠 요청은 샘플링 값을 받지 않습니다.</summary>
+    /// <summary>
+    /// <see cref="SamplingParametersNotApplied"/> 의 조건 — 생각(추론)하는 요청은 샘플링 값을 받지 않습니다
+    /// (Anthropic 의 thinking, OpenAI 의 <c>reasoning.effort</c> 가 <c>none</c> 보다 높은 요청).
+    /// </summary>
     public const string WhileThinking = "while thinking is on";
 
     /// <summary>

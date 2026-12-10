@@ -30,12 +30,12 @@ public sealed record OpenAIModelCapabilities
     public IReadOnlyList<string>? ReasoningEfforts { get; init; } = ["none", "low", "medium", "high", "xhigh"];
 
     /// <summary>
-    /// 샘플링 값(<c>temperature</c> · <c>top_p</c>)을 받는지 여부. <c>true</c>이면 요청의 값을 그대로 싣고, <c>false</c>이면 둘 다
-    /// 싣지 않습니다(모델은 기본값으로 동작) — 호출자가 값을 넣었으면 응답에
-    /// <see cref="MessageWarningCodes.SamplingParametersNotApplied"/> 경고가 실립니다. 기본값 <c>false</c>: 추론 세대 모델은
-    /// 기본값이 아닌 값을 400(«Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) is
-    /// supported.» · «Unsupported parameter: 'top_p' is not supported with this model.»)으로 거절하므로, 표에 없는 새 모델은 받지
-    /// 않는다고 봅니다. 소비자 항목(<see cref="OpenAIConfig.ModelCapabilities"/>)도 이 값을 명시하지 않으면 <c>false</c>입니다.
+    /// 샘플링 값(<c>temperature</c> · <c>top_p</c>)을 받는지 여부. <c>true</c>이면 <b>추론하지 않는 요청</b>(wire 에
+    /// <c>reasoning</c> 이 없거나 <c>reasoning.effort</c> 가 <c>none</c>)에 요청의 값을 싣습니다 — 추론하는 요청은 이 값이
+    /// <c>true</c>인 모델도 400(«Unsupported parameter: 'temperature' is not supported with this model.»)으로 거절하므로 싣지
+    /// 않습니다. <c>false</c>이면 어느 요청에도 싣지 않습니다. 호출자가 넣은 값을 싣지 않았으면 응답에
+    /// <see cref="MessageWarningCodes.SamplingParametersNotApplied"/> 경고가 실립니다. 기본값 <c>false</c>: 표에 없는 새 모델은
+    /// 받지 않는다고 봅니다. 소비자 항목(<see cref="OpenAIConfig.ModelCapabilities"/>)도 이 값을 명시하지 않으면 <c>false</c>입니다.
     /// </summary>
     public bool SupportsSamplingParameters { get; init; }
 
@@ -68,6 +68,13 @@ public sealed record OpenAIModelCapabilities
     /// 받는 값이면 그대로. <see cref="MessageThinkingEffort.None"/>은 <c>none</c>, 없으면 가장 낮은 값(끌 수 없는 모델).
     /// 그 밖의 단계는 <c>none</c>을 제외한 가장 가까운 값(동률이면 높은 쪽 — <c>Minimal</c>은 「조금은 생각한다」)입니다.
     /// </remarks>
+    /// <summary>
+    /// 이 모델의 요청이 그 wire 노력도(<see cref="ToWireEffort"/>의 결과)로 나갈 때 샘플링 값을 싣는지 —
+    /// <see cref="SupportsSamplingParameters"/> 이고 추론하지 않는 요청(<c>null</c> 또는 <c>none</c>)일 때만 <c>true</c>.
+    /// </summary>
+    public bool CarriesSamplingParameters(string? wireEffort)
+        => SupportsSamplingParameters && wireEffort is null or "none";
+
     public string? ToWireEffort(MessageThinkingEffort? effort)
     {
         if (effort is null || ReasoningEfforts is not { Count: > 0 } supported)
@@ -122,24 +129,34 @@ public sealed record OpenAIModelCapabilities
     private static Dictionary<string, OpenAIModelCapabilities> BuildBuiltIn()
     {
         var oSeries = new OpenAIModelCapabilities { ReasoningEfforts = ["low", "medium", "high"] };
-        // Sampling parameters (temperature / top_p): the reasoning generations run only at their default sampling and answer any
-        // other value with a 400, so only the rows that say so are true and every other row - and the default for a model the
-        // table does not know - is false.
-        //   Measured: gpt-6.1-sol and gpt-6-astra refuse temperature 0 / 0.7 and top_p 0.9 (400); gpt-4o-mini accepts them (200).
-        //   Inferred, not measured (listed for a live probe): the rest of the gpt-4 family, gpt-3.5 and chatgpt-4o as accepting
-        //   (the generations without reasoning); gpt-5 / gpt-5.x, the other gpt-6 ids and the o-series as refusing.
+        // Sampling parameters (temperature / top_p), measured on /v1/responses with temperature 0 and with top_p 0.9, each alone:
+        //   Accept at any setting: gpt-4.1, gpt-4.1-mini, gpt-4o, gpt-4o-mini (these send no reasoning at all).
+        //   Accept only with reasoning off (200 with reasoning.effort none and with no reasoning field; 400 «Unsupported
+        //   parameter: 'temperature' is not supported with this model.» at low / medium / high): gpt-5.1, gpt-5.2, gpt-5.4,
+        //   gpt-5.4-mini, gpt-5.4-nano.
+        //   Refuse always: gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, gpt-5.2-pro, gpt-5.4-pro, gpt-5.5, gpt-5.5-pro,
+        //   gpt-5.6-luna / -sol / -terra, gpt-6-astra / -luna / -sol, gpt-6.1-sol / -terra, gpt-6.2-astra / -sol (and their
+        //   -healthcare variants), o3, o3-pro.
+        // Both accepting groups are SupportsSamplingParameters = true: the generator sends the values only on a request that
+        // does not reason (CarriesSamplingParameters), which for the gpt-4 family is every request. Every other row, and the
+        // default for a model the table does not know, is false.
+        //   Inferred, not measured: ids these prefixes also match (gpt-4-turbo, gpt-5.1-* variants, a later gpt-5.4-*), o1 and
+        //   o4 as refusing, and gpt-3.5 / chatgpt-4o, which take the default (their values are left out, with the warning).
+        var reasoningOffOnly = Default with { SupportsSamplingParameters = true };
         return new Dictionary<string, OpenAIModelCapabilities>(StringComparer.Ordinal)
         {
             // gpt-4o / gpt-4.1 — "Unsupported parameter: 'reasoning.effort' is not supported with this model."
             ["gpt-4"] = new() { ReasoningEfforts = null, SupportsSamplingParameters = true },
-            // Rows for the sampling fact only: the reasoning set stays the default one these ids had before the rows existed.
-            ["gpt-3.5"] = new() { SupportsSamplingParameters = true },
-            ["chatgpt-4o"] = new() { SupportsSamplingParameters = true },
             // gpt-5 / gpt-5-mini / gpt-5-nano (original generation) — no none, no xhigh.
             ["gpt-5"] = new() { ReasoningEfforts = ["minimal", "low", "medium", "high"] },
             // gpt-5.x — the latest generation's set unless a narrower row below matches.
             ["gpt-5."] = Default,
-            ["gpt-5.1"] = new() { ReasoningEfforts = ["none", "low", "medium", "high"] },
+            ["gpt-5.1"] = new() { ReasoningEfforts = ["none", "low", "medium", "high"], SupportsSamplingParameters = true },
+            // The -pro rows keep the longer id from inheriting the sampling fact of the row above them.
+            ["gpt-5.2"] = reasoningOffOnly,
+            ["gpt-5.2-pro"] = Default,
+            ["gpt-5.4"] = reasoningOffOnly,
+            ["gpt-5.4-pro"] = Default,
             ["gpt-5.6"] = new() { ReasoningEfforts = ["none", "low", "medium", "high", "xhigh", "max"] },
             // gpt-6 generation (vendor model pages and /v1/responses, both 2026-11-19: `none` is a 400 on the four ids below, «Supported values are: low .. max»): Sol, Luna and Terra 6.1 keep
             // none; Astra, Sol 6.1 and the 6.2 models list low..max and the 6.2 page says the API rejects `none`. The
