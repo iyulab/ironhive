@@ -17,6 +17,9 @@ changes are expected and used freely for structural correctness.
 ### Added
 - **`MessageWarning.SamplingParametersNotApplied(model, parameters, condition)`** and the code `MessageWarningCodes.SamplingParametersNotApplied` (`"sampling_parameters_not_applied"`): a provider left the caller's `temperature`, `top_p` or `top_k` out of the request because the model does not accept it, and the model used its default there. The optional `condition` says when the model accepts the value otherwise (`MessageWarning.WhileThinking`, `MessageWarning.TogetherWithTemperature`).
 
+### Dependencies
+- Re-pinned third-party packages: `Microsoft.Extensions.AI.Abstractions` 11.0.0 -> 11.1.0, `Microsoft.Extensions.DependencyInjection` 11.0.0 -> 11.0.1, `Microsoft.Extensions.DependencyInjection.Abstractions` 11.0.0 -> 11.0.1, `Microsoft.Extensions.Resilience` 11.0.0 -> 11.1.0, `ModelContextProtocol` 2.4.0 -> 2.4.1, `YamlDotNet` 18.1.0 -> 18.1.1.
+
 ## 0.83.0 — 2026-12-07
 
 ### Added
