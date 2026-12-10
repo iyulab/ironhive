@@ -17,6 +17,8 @@ namespace IronHive.Providers.OpenAI.Compatible.ChatCompletion;
 /// <item>«Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) is supported.»</item>
 /// <item>«Unsupported parameter: 'top_p' is not supported with this model.»</item>
 /// </list>
+/// (The two «Unsupported …» texts are what Chat Completions answered for gpt-6.1-sol and gpt-6-astra; gpt-4o-mini took both
+/// values there. The model-by-model table of the Responses API lives with the OpenAI provider, not here.)
 /// Other models take <c>temperature</c> or <c>top_p</c> but not the two together («`temperature` and `top_p` cannot both be
 /// specified for this model. Please use only one.»): there <c>temperature</c> stays and <c>top_p</c> is left out.
 /// Whether a model refuses is a fact of the endpoint and the model together (a gateway in front of the same model may drop the

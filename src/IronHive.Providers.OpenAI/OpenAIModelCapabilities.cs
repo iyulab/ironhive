@@ -62,19 +62,19 @@ public sealed record OpenAIModelCapabilities
     }
 
     /// <summary>
+    /// 이 모델의 요청이 그 wire 노력도(<see cref="ToWireEffort"/>의 결과)로 나갈 때 샘플링 값을 싣는지 —
+    /// <see cref="SupportsSamplingParameters"/> 이고 추론하지 않는 요청(<c>null</c> 또는 <c>none</c>)일 때만 <c>true</c>.
+    /// </summary>
+    internal bool CarriesSamplingParameters(string? wireEffort)
+        => SupportsSamplingParameters && wireEffort is null or "none";
+
+    /// <summary>
     /// 요청의 노력도를 이 모델이 받는 wire 값으로 번역합니다. <c>null</c>이면 <c>reasoning</c> 을 보내지 않습니다.
     /// </summary>
     /// <remarks>
     /// 받는 값이면 그대로. <see cref="MessageThinkingEffort.None"/>은 <c>none</c>, 없으면 가장 낮은 값(끌 수 없는 모델).
     /// 그 밖의 단계는 <c>none</c>을 제외한 가장 가까운 값(동률이면 높은 쪽 — <c>Minimal</c>은 「조금은 생각한다」)입니다.
     /// </remarks>
-    /// <summary>
-    /// 이 모델의 요청이 그 wire 노력도(<see cref="ToWireEffort"/>의 결과)로 나갈 때 샘플링 값을 싣는지 —
-    /// <see cref="SupportsSamplingParameters"/> 이고 추론하지 않는 요청(<c>null</c> 또는 <c>none</c>)일 때만 <c>true</c>.
-    /// </summary>
-    public bool CarriesSamplingParameters(string? wireEffort)
-        => SupportsSamplingParameters && wireEffort is null or "none";
-
     public string? ToWireEffort(MessageThinkingEffort? effort)
     {
         if (effort is null || ReasoningEfforts is not { Count: > 0 } supported)
