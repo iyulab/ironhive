@@ -21,6 +21,14 @@ public class AnthropicSamplingParametersTests
     private static AnthropicMessageGenerator Generator(AnthropicConfig? config = null)
         => new(config ?? new AnthropicConfig { ApiKey = "test-key" });
 
+    // An endpoint that still takes sampling values for these models (the built-in table sends none - see its comment): the
+    // consumer says so per model, and the rules below (one of temperature / top_p, none next to thinking) then apply.
+    private static Dictionary<string, AnthropicModelCapabilities> Taking(params string[] models)
+        => models.ToDictionary(model => model, model => AnthropicModelCapabilities.Resolve(model) with { SupportsSamplingParameters = true });
+
+    private static AnthropicMessageGenerator TakingGenerator()
+        => Generator(new AnthropicConfig { ApiKey = "test-key", ModelCapabilities = Taking("claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-4-5") });
+
     private static MessageGenerationRequest Request(
         string model, float? temperature = null, float? topP = null, int? topK = null,
         MessageThinkingEffort? effort = null, int maxTokens = 64) => new()
@@ -36,23 +44,22 @@ public class AnthropicSamplingParametersTests
 
     // ---- the table ----
 
-    [Theory]
-    // Measured to accept.
-    [InlineData("claude-sonnet-4-6")]
-    [InlineData("claude-opus-4-6")]
-    [InlineData("claude-opus-4-5")]
-    [InlineData("claude-opus-4-5-20251101")]
-    [InlineData("claude-haiku-4-5")]
-    [InlineData("claude-haiku-4-5-20251001")]
-    // Released before Opus 4.6 (inferred from the vendor's statement).
-    [InlineData("claude-sonnet-4-5-20250929")]
-    [InlineData("claude-sonnet-4-20250514")]
-    [InlineData("claude-opus-4-1")]
-    [InlineData("claude-opus-4-20250514")]
-    public void A_model_released_up_to_Opus_4_6_accepts_sampling_parameters(string model)
-        => AnthropicModelCapabilities.Resolve(model).SupportsSamplingParameters.Should().BeTrue();
+    [Fact]
+    public void No_built_in_row_sends_sampling_values()
+    {
+        // The API version this provider speaks has no sampling fields: «temperature: Extra inputs are not permitted» on
+        // every model, also the Claude 4.x ones that take the values under the 2023-06-01 version.
+        AnthropicModelCapabilities.BuiltIn.Where(row => row.Value.SupportsSamplingParameters).Select(row => row.Key).Should().BeEmpty();
+        AnthropicModelCapabilities.Default.SupportsSamplingParameters.Should().BeFalse();
+    }
 
     [Theory]
+    [InlineData("claude-sonnet-4-6")]
+    [InlineData("claude-opus-4-6")]
+    [InlineData("claude-opus-4-5-20251101")]
+    [InlineData("claude-haiku-4-5-20251001")]
+    [InlineData("claude-sonnet-4-5-20250929")]
+    [InlineData("claude-opus-4-1")]
     [InlineData("claude-fable-5")]
     [InlineData("claude-fable-5-1")]
     [InlineData("claude-fable-5-2")]
@@ -66,7 +73,7 @@ public class AnthropicSamplingParametersTests
     [InlineData("claude-opus-4-8")]
     [InlineData("claude-opus-4-7")]
     [InlineData("claude-some-later-model")]
-    public void A_later_model_and_one_the_table_does_not_know_do_not(string model)
+    public void No_model_is_sent_sampling_values_unless_a_consumer_row_says_so(string model)
         => AnthropicModelCapabilities.Resolve(model).SupportsSamplingParameters.Should().BeFalse();
 
     [Fact]
@@ -92,7 +99,7 @@ public class AnthropicSamplingParametersTests
     {
         var warnings = new List<MessageWarning>();
 
-        var req = Generator().ToMessageCreateParams(Request(model, temperature: 0f, topK: 40), warnings);
+        var req = TakingGenerator().ToMessageCreateParams(Request(model, temperature: 0f, topK: 40), warnings);
 
         req.RawBodyData["temperature"].GetSingle().Should().Be(0f);
         req.RawBodyData["top_k"].GetInt32().Should().Be(40);
@@ -111,7 +118,7 @@ public class AnthropicSamplingParametersTests
     {
         var warnings = new List<MessageWarning>();
 
-        var req = Generator().ToMessageCreateParams(Request(model, topP: 0.9f, topK: 40), warnings);
+        var req = TakingGenerator().ToMessageCreateParams(Request(model, topP: 0.9f, topK: 40), warnings);
 
         req.RawBodyData["top_p"].GetSingle().Should().Be(0.9f);
         req.RawBodyData["top_k"].GetInt32().Should().Be(40);
@@ -126,7 +133,7 @@ public class AnthropicSamplingParametersTests
         // «`temperature` and `top_p` cannot both be specified for this model. Please use only one.»
         var warnings = new List<MessageWarning>();
 
-        var req = Generator().ToMessageCreateParams(Request(model, temperature: 0f, topP: 0.9f, topK: 40), warnings);
+        var req = TakingGenerator().ToMessageCreateParams(Request(model, temperature: 0f, topP: 0.9f, topK: 40), warnings);
 
         req.RawBodyData["temperature"].GetSingle().Should().Be(0f);
         req.RawBodyData["top_k"].GetInt32().Should().Be(40);
@@ -139,7 +146,7 @@ public class AnthropicSamplingParametersTests
     [Fact]
     public void Only_the_values_the_caller_set_are_sent()
     {
-        var req = Generator().ToMessageCreateParams(Request("claude-sonnet-4-6", temperature: 0.7f));
+        var req = TakingGenerator().ToMessageCreateParams(Request("claude-sonnet-4-6", temperature: 0.7f));
 
         req.RawBodyData["temperature"].GetSingle().Should().Be(0.7f);
         req.RawBodyData.ContainsKey("top_p").Should().BeFalse();
@@ -187,7 +194,7 @@ public class AnthropicSamplingParametersTests
     }
 
     [Fact]
-    public void A_consumer_row_turns_the_fact_on_for_a_model_the_table_says_refuses()
+    public void A_consumer_row_turns_the_fact_on()
     {
         var config = new AnthropicConfig
         {
@@ -206,14 +213,14 @@ public class AnthropicSamplingParametersTests
     }
 
     [Fact]
-    public void A_consumer_row_turns_the_fact_off_for_a_model_the_table_says_accepts()
+    public void A_consumer_row_that_does_not_set_the_fact_sends_none()
     {
         var config = new AnthropicConfig
         {
             ApiKey = "test-key",
             ModelCapabilities = new Dictionary<string, AnthropicModelCapabilities>
             {
-                ["claude-sonnet-4-6"] = AnthropicModelCapabilities.Resolve("claude-sonnet-4-6") with { SupportsSamplingParameters = false },
+                ["claude-sonnet-4-6"] = new() { SupportsXHighEffort = false },
             },
         };
         var warnings = new List<MessageWarning>();
@@ -222,6 +229,20 @@ public class AnthropicSamplingParametersTests
 
         req.RawBodyData.ContainsKey("temperature").Should().BeFalse();
         warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied);
+    }
+
+    [Theory]
+    [InlineData("claude-sonnet-4-6")]
+    [InlineData("claude-haiku-4-5-20251001")]
+    public void Out_of_the_box_a_claude_4_model_is_sent_no_sampling_value_and_the_response_says_so(string model)
+    {
+        var warnings = new List<MessageWarning>();
+
+        var req = Generator().ToMessageCreateParams(Request(model, temperature: 0f, topK: 40), warnings);
+
+        req.RawBodyData.Keys.Should().NotContain(SamplingNames);
+        warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied)
+            .Which.Message.Should().NotContain("thinking");
     }
 
     // ---- a request that thinks ----
@@ -233,7 +254,7 @@ public class AnthropicSamplingParametersTests
     {
         var warnings = new List<MessageWarning>();
 
-        var req = Generator().ToMessageCreateParams(
+        var req = TakingGenerator().ToMessageCreateParams(
             Request(model, temperature: 0f, topK: 40, effort: MessageThinkingEffort.High, maxTokens: 64_000), warnings);
 
         req.Thinking.Should().NotBeNull("the fixture must be a request that thinks");
@@ -248,7 +269,7 @@ public class AnthropicSamplingParametersTests
     {
         var warnings = new List<MessageWarning>();
 
-        var req = Generator().ToMessageCreateParams(
+        var req = TakingGenerator().ToMessageCreateParams(
             Request("claude-sonnet-4-6", temperature: 0.2f, effort: MessageThinkingEffort.None), warnings);
 
         req.RawBodyData["temperature"].GetSingle().Should().Be(0.2f);
@@ -261,7 +282,7 @@ public class AnthropicSamplingParametersTests
         var warnings = new List<MessageWarning>();
 
         // 64 output tokens leave no room for the smallest thinking budget: thinking stays off, so the value is sent.
-        var req = Generator().ToMessageCreateParams(
+        var req = TakingGenerator().ToMessageCreateParams(
             Request("claude-haiku-4-5", temperature: 0.2f, effort: MessageThinkingEffort.High), warnings);
 
         req.Thinking.Should().BeNull("the fixture must be a request whose thinking was not applied");
@@ -291,6 +312,7 @@ public class AnthropicSamplingParametersTests
         using var generator = Generator(new AnthropicConfig
         {
             ApiKey = "test-key",
+            ModelCapabilities = Taking(model),
             HttpClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan },
         });
         var request = Request(model, temperature: 0f, topK: 40);
@@ -321,6 +343,7 @@ public class AnthropicSamplingParametersTests
         using var generator = Generator(new AnthropicConfig
         {
             ApiKey = "test-key",
+            ModelCapabilities = Taking(model),
             HttpClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan },
         });
         MessageGenerationRequest Full(float? temperature, int? topK) => new()
@@ -368,6 +391,7 @@ public class AnthropicSamplingParametersTests
         using var generator = Generator(new AnthropicConfig
         {
             ApiKey = "test-key",
+            ModelCapabilities = Taking(model),
             HttpClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan },
         });
         var request = Request(model, temperature: 0f, topP: 0.9f);

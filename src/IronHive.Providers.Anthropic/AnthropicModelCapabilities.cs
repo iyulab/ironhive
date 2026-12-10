@@ -92,12 +92,13 @@ public sealed record AnthropicModelCapabilities
     public bool SupportsXHighEffort { get; init; } = true;
 
     /// <summary>
-    /// 샘플링 값(<c>temperature</c> · <c>top_p</c> · <c>top_k</c>)을 받는지 여부. <c>true</c>이면 요청의 값을 그대로 싣고,
-    /// <c>false</c>이면 셋 다 싣지 않습니다(모델은 기본값으로 동작) — 호출자가 값을 넣었으면 응답에
-    /// <see cref="IronHive.Abstractions.Messages.MessageWarningCodes.SamplingParametersNotApplied"/> 경고가 실립니다.
-    /// 기본값 <c>false</c>: Claude Opus 4.6 뒤에 나온 모델은 어떤 값이든 400(«`temperature` is deprecated for this model.»)으로
-    /// 거절하므로, 표에 없는 새 모델은 받지 않는다고 봅니다. 소비자 항목(<see cref="AnthropicConfig.ModelCapabilities"/>)도 이 값을
-    /// 명시하지 않으면 <c>false</c>입니다.
+    /// 샘플링 값(<c>temperature</c> · <c>top_p</c> · <c>top_k</c>)을 받는지 여부. <c>false</c>(기본값, 내장 표의 모든 행)이면 셋 다
+    /// 싣지 않습니다(모델은 기본값으로 동작) — 호출자가 값을 넣었으면 응답에
+    /// <see cref="IronHive.Abstractions.Messages.MessageWarningCodes.SamplingParametersNotApplied"/> 경고가 실립니다. 이 provider 가
+    /// 말하는 API 버전에는 이 필드가 없어 어느 모델이든 400(«temperature: Extra inputs are not permitted»)으로 답하기 때문입니다.
+    /// <c>true</c>는 값을 아직 받는 엔드포인트(<see cref="AnthropicConfig.BaseUrl"/> 뒤의 게이트웨이 등)를 위해 소비자 항목
+    /// (<see cref="AnthropicConfig.ModelCapabilities"/>)이 켜는 값입니다: 그때 요청의 값을 싣되, 생각하는 요청에는 싣지 않고
+    /// <c>temperature</c> 와 <c>top_p</c> 가 함께 오면 <c>temperature</c> 만 싣습니다.
     /// </summary>
     public bool SupportsSamplingParameters { get; init; }
 
@@ -189,18 +190,16 @@ public sealed record AnthropicModelCapabilities
         var table = new Dictionary<string, AnthropicModelCapabilities>(StringComparer.Ordinal);
 
         // Claude 4.x — budget-style thinking; forced tool choice supported.
-        // Sampling parameters (temperature / top_p / top_k): models released after Claude Opus 4.6 answer any value with a 400
-        // («`temperature` is deprecated for this model.»), so only the rows below say true and every other row - and the default
-        // for a model the table does not know - says false.
-        //   Measured to accept (live requests with temperature 0 / 0.7 and top_p 0.9 answered 200): claude-opus-4-5,
-        //   claude-haiku-4-5, claude-opus-4-6, claude-sonnet-4-6.
-        //   Inferred from the vendor's statement, not measured: claude-sonnet-4, claude-sonnet-4-5, claude-opus-4,
-        //   claude-opus-4-1 (all released before Opus 4.6).
-        //   Measured to refuse (400): claude-fable-5 / 5-1 / 5-2, claude-opus-5 / 5-5, claude-sonnet-5 / 5-5, claude-haiku-5-5,
-        //   claude-opus-4-8, claude-opus-4-7.
-        // The legacy keys are prefixes: an id this table has no longer row for (a later `claude-opus-4-N`) would match
-        // `claude-opus-4` and be sent sampling values - such a model needs its own row, as 4-7 and 4-8 have.
-        var budget = new AnthropicModelCapabilities { ThinkingStyle = AnthropicThinkingStyle.Budget, SupportsSamplingParameters = true };
+        // Sampling parameters (temperature / top_p / top_k): no built-in row sends them. The API version this provider's SDK
+        // speaks (anthropic-version 2026-10-21) has no such request fields: a request that carries one is answered 400
+        // «temperature: Extra inputs are not permitted» on every model (measured through this generator on claude-sonnet-4-6
+        // and claude-haiku-4-5, and with a bare request at that version).
+        //   For the record, under anthropic-version 2023-06-01 the same bare request is a 200 on claude-opus-4-5,
+        //   claude-haiku-4-5, claude-opus-4-6 and claude-sonnet-4-6 (one of temperature / top_p, none next to thinking), and a
+        //   400 «`temperature` is deprecated for this model.» on claude-opus-4-7 / 4-8 and every Claude 5 id.
+        // SupportsSamplingParameters stays as a fact a consumer row can set for an endpoint that still takes the values (a
+        // gateway or proxy behind AnthropicConfig.BaseUrl); the generator then applies the two rules above.
+        var budget = new AnthropicModelCapabilities { ThinkingStyle = AnthropicThinkingStyle.Budget };
         foreach (var legacy in AnthropicHelper.LegacyModels)
         {
             table[legacy] = budget;
@@ -222,9 +221,7 @@ public sealed record AnthropicModelCapabilities
         // with Opus 4.7, so the 4.6 generation tops out at high. Sonnet 5.5 rejects disabled too (400, reported 2026-11-18, measured 2026-11-19) and
         // turns thinking off with `between_tools` - a row of its own, since the Sonnet 5 row is its shorter prefix.
         var canDisable = new AnthropicModelCapabilities { ThinkingOffStyle = AnthropicThinkingOffStyle.Disabled };
-        // The 4.6 generation still takes sampling values (measured); `canDisable` itself must not - Sonnet 5, Haiku 5.5 and
-        // Opus 4.7 / 4.8 share it and refuse them.
-        var canDisableNoXHigh = canDisable with { SupportsXHighEffort = false, SupportsSamplingParameters = true };
+        var canDisableNoXHigh = canDisable with { SupportsXHighEffort = false };
         table["claude-sonnet-5"] = canDisable;
         // Haiku 5.5 accepts forced tool choice and `disabled` thinking (Models API `thinking.types.disabled = true`; a live request with
         // `thinking: {type: "disabled"}` answered 200 on 2026-11-21) - before this row it fell to the LowEffort default and kept thinking on.

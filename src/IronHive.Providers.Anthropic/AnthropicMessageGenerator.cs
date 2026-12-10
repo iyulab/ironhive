@@ -740,10 +740,10 @@ public class AnthropicMessageGenerator : IMessageGenerator
     }
 
     /// <summary>
-    /// The caller's <c>temperature</c> / <c>top_p</c> / <c>top_k</c> on a model that accepts them
-    /// (<see cref="AnthropicModelCapabilities.SupportsSamplingParameters"/>). Anthropic deprecated the three and models released
-    /// after Claude Opus 4.6 answer any value with a 400, so for every other model they are left out and, when the caller set
-    /// one, the response says so. The SDK's typed request has no members for them: they are added to its raw body.
+    /// The caller's <c>temperature</c> / <c>top_p</c> / <c>top_k</c> where a consumer row says the endpoint takes them
+    /// (<see cref="AnthropicModelCapabilities.SupportsSamplingParameters"/>; no built-in row does - the API version this SDK
+    /// speaks has no such fields and answers 400). Everywhere else they are left out and, when the caller set one, the
+    /// response says so. The SDK's typed request has no members for them: they are added to its raw body.
     /// </summary>
     private static MessageCreateParams WithSamplingParameters(
         MessageCreateParams built,
@@ -754,8 +754,8 @@ public class AnthropicMessageGenerator : IMessageGenerator
         if (request.Temperature is null && request.TopP is null && request.TopK is null)
             return built;
 
-        // A request that thinks takes no sampling value either, on any model (measured on claude-haiku-4-5, claude-opus-4-5,
-        // claude-sonnet-4-6 and claude-opus-4-6, with `enabled` and with `adaptive` thinking): temperature 0 is a 400
+        // A request that thinks takes no sampling value either, on any model (measured under anthropic-version 2023-06-01 on
+        // claude-haiku-4-5, claude-opus-4-5, claude-sonnet-4-6 and claude-opus-4-6, with `enabled` and with `adaptive` thinking): temperature 0 is a 400
         // («may only be set to 1 when thinking is enabled»), top_p 0.9 is a 400 («must be >= 0.95 or unset») and top_k is a 400
         // («must be unset»). The values stay out of such a request rather than turn a call that used to succeed into a 400.
         // A request whose thinking is off (None, or a budget that did not fit) carries them.
