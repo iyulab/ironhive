@@ -239,15 +239,97 @@ public class SamplingParameterNegotiationTests
     }
 
     [Fact]
-    public async Task A_400_with_an_empty_body_surfaces_unchanged()
+    public async Task A_400_with_an_empty_body_is_sent_once_more_without_sampling_values_and_then_surfaces()
     {
+        // An empty body names nothing, so it may be a masked refusal of the sampling value: one more try without it.
         var server = new Server(_ => Refuse(string.Empty));
         using var generator = Generator(server);
 
         var act = () => generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
 
         (await act.Should().ThrowAsync<ProviderHttpException>()).Which.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        server.Bodies.Should().HaveCount(2);
+        server.Bodies[1]["temperature"].Should().BeNull();
+    }
+
+    // ---- a 400 that names nothing (a gateway that does not pass the vendor's message on) ----
+
+    private const string Masked = """{"error":{"message":"The upstream rejected the request (HTTP 400).","type":"invalid_request_error","param":null,"code":"upstream_rejected_request"}}""";
+
+    [Fact]
+    public async Task A_masked_refusal_is_answered_by_one_request_without_the_sampling_values_and_remembered()
+    {
+        var server = new Server(body => body["temperature"] is not null || body["top_p"] is not null ? Refuse(Masked) : Respond(Ok));
+        using var generator = Generator(server);
+
+        var first = await generator.GenerateMessageAsync(Request(temperature: 0f, topP: 0.9f), Ct);
+        var second = await generator.GenerateMessageAsync(Request(temperature: 0.3f), Ct);
+
+        server.Bodies.Should().HaveCount(3, "only the first call pays the extra round trip");
+        server.Bodies[0]["temperature"]!.GetValue<float>().Should().Be(0f, "the first try is the caller's request");
+        server.Bodies[1]["temperature"].Should().BeNull();
+        server.Bodies[1]["top_p"].Should().BeNull();
+        server.Bodies[2]["temperature"].Should().BeNull("the lesson holds for the next call to the model");
+        var warning = first.Warnings.Should().ContainSingle().Which;
+        warning.Code.Should().Be(MessageWarningCodes.SamplingParametersNotApplied);
+        warning.Message.Should().Contain("temperature, top_p");
+        second.Warnings.Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied);
+    }
+
+    [Fact]
+    public async Task A_masked_400_that_the_resend_does_not_cure_teaches_nothing()
+    {
+        var server = new Server(_ => Refuse(Masked));
+        using var generator = Generator(server);
+
+        var act = () => generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
+        await act.Should().ThrowAsync<ProviderHttpException>();
+        await act.Should().ThrowAsync<ProviderHttpException>();
+
+        server.Bodies.Should().HaveCount(4, "each call tries once more, and nothing was learned to skip the first try");
+        server.Bodies[2]["temperature"]!.GetValue<float>().Should().Be(0f, "a resend that failed as well is no lesson");
+    }
+
+    [Fact]
+    public async Task A_masked_400_to_a_request_without_sampling_values_is_not_sent_again()
+    {
+        var server = new Server(_ => Refuse(Masked));
+        using var generator = Generator(server);
+
+        var act = () => generator.GenerateMessageAsync(Request(), Ct);
+
+        await act.Should().ThrowAsync<ProviderHttpException>();
         server.Bodies.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("""{"error":{"message":"Invalid request.","type":"invalid_request_error","param":"messages"}}""")]
+    [InlineData("""{"error":{"message":"'max_tokens' is too large for this model.","type":"invalid_request_error"}}""")]
+    public async Task A_400_that_names_something_else_is_not_sent_again(string body)
+    {
+        var server = new Server(_ => Refuse(body));
+        using var generator = Generator(server);
+
+        var act = () => generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
+
+        await act.Should().ThrowAsync<ProviderHttpException>();
+        server.Bodies.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Streaming_a_masked_refusal_before_the_first_chunk_is_retried_without_the_sampling_values()
+    {
+        var server = new Server(body => body["temperature"] is not null ? Refuse(Masked) : Respond(Ok, OkStream));
+        using var generator = Generator(server);
+
+        var frames = new List<StreamingMessageResponse>();
+        await foreach (var frame in generator.GenerateStreamingMessageAsync(Request(temperature: 0f), Ct))
+            frames.Add(frame);
+
+        server.Bodies.Should().HaveCount(2);
+        server.Bodies[1]["temperature"].Should().BeNull();
+        frames.OfType<StreamingMessageDoneResponse>().Single().Warnings
+            .Should().ContainSingle(w => w.Code == MessageWarningCodes.SamplingParametersNotApplied);
     }
 
     [Fact]
@@ -342,9 +424,12 @@ public class SamplingParameterNegotiationTests
         using var generator = Generator(server);
 
         var act = () => generator.GenerateMessageAsync(Request(temperature: 0f), Ct);
+        await act.Should().ThrowExactlyAsync<ProviderHttpException>();
+        // «Invalid request.» names nothing, so the call tried once more without the value; the echo taught no named refusal.
+        server.Sends.Should().Be(2);
 
         await act.Should().ThrowExactlyAsync<ProviderHttpException>();
-        server.Sends.Should().Be(1);
+        server.Bodies[2]["temperature"]!.GetValue<float>().Should().Be(0f, "nothing was learned from the echo");
     }
 
     [Fact]

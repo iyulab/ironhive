@@ -3,6 +3,11 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## [Unreleased]
+
+### Changed
+- **The Chat Completions adapter also answers a 400 that names nothing, when the request carries sampling values.** A server or gateway that does not pass the vendor's message on (for example `{"error":{"message":"The upstream rejected the request (HTTP 400).","param":null}}`, or an empty body) gave the negotiation nothing to read, so a model that refuses `temperature` failed every call that set it. Such a 400 - no quoted name, no sampling parameter named, no `param` in a JSON body - is now answered once per call by sending the request again without all of its `temperature`, `top_p` and `top_k`; only when that request is answered is the refusal remembered for the endpoint, model and reasoning state and reported with the `sampling_parameters_not_applied` warning (naming every value left out). A 400 with another cause surfaces from the second request and teaches nothing. A 400 that names something (`` The model `x` does not exist ``, `'max_tokens' is too large`, `"param": "messages"`) surfaces from the first request as before.
+
 ## 0.84.0 — 2026-12-10
 
 ### Changed

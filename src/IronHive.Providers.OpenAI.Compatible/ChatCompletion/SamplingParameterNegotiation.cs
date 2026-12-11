@@ -28,6 +28,12 @@ namespace IronHive.Providers.OpenAI.Compatible.ChatCompletion;
 /// the key because some models give the same refusal only while reasoning is on and take the value once it is off. A refused <b>value</b> is answered by leaving the parameter out as well - unlike
 /// <c>reasoning_effort</c>, leaving it out lands on the one value such a model takes (its default).
 /// <para>
+/// A 400 that names nothing at all (no parameter, no quoted name - a gateway that does not pass the vendor's message on answers
+/// «The upstream rejected the request») while the request carries sampling values is answered once: the request goes again
+/// without all of them. Only when that request is answered is the refusal remembered and reported, so a 400 that had another
+/// cause teaches nothing and surfaces from the second request.
+/// </para>
+/// <para>
 /// A 400 that names the parameter without refusing it for the model (a value out of range, a malformed value) is not answered:
 /// it surfaces as it is. The refusal is read from the error message of a JSON body, not from the whole body - a server that
 /// echoes the request back must not teach a lesson with the caller's own prompt text; only a body that is not JSON is read whole.
@@ -67,6 +73,9 @@ internal sealed class SamplingParameterNegotiation
         internal List<string> LeftOut { get; } = [];
 
         internal List<(string Key, Refused Refused)> Learned { get; } = [];
+
+        // A 400 that named nothing was answered by leaving every sampling value out - once per call.
+        internal bool ResentWithoutSampling { get; set; }
     }
 
     /// <summary>
@@ -110,7 +119,15 @@ internal sealed class SamplingParameterNegotiation
 
         if (named == Refused.None)
         {
-            return false;
+            // Nothing named: every sampling value the request carries is left out, once. What the server refused is not
+            // known, so the lesson covers all of them - and is kept only if the request is then answered.
+            named = CarriedFlags(request);
+            if (named == Refused.None || call.ResentWithoutSampling || !NamesNothing(refusal, text))
+            {
+                return false;
+            }
+
+            call.ResentWithoutSampling = true;
         }
 
         // The key is the request that was refused: the reasoning negotiation may move the effort before the next send.
@@ -168,6 +185,35 @@ internal sealed class SamplingParameterNegotiation
 
         return text.ToLowerInvariant().Replace("\\", string.Empty, StringComparison.Ordinal);
     }
+
+    // The 400 says nothing about what it refused: no quoted name in its text, no sampling parameter named in it, and no
+    // «param» in its JSON body. A text that names something («The model `x` does not exist», «'max_tokens' is too large»)
+    // is about that, not about sampling.
+    private static bool NamesNothing(ProviderHttpException refusal, string text)
+    {
+        if (QuotedName.IsMatch(text) || Names.Any(name => MentionsName(text, name)))
+        {
+            return false;
+        }
+
+        return refusal.ResponseBody is not { Length: > 0 } body || !IsJson(body) || !HasParam(JsonNode.Parse(body));
+    }
+
+    private static bool MentionsName(string text, string name) =>
+        Regex.IsMatch(text, $"(?<![a-z0-9_.]){Regex.Escape(name)}(?![a-z0-9_])", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static bool HasParam(JsonNode? node) => node is JsonObject json
+        && ((json["param"] is JsonValue param && param.GetValueKind() == JsonValueKind.String && param.GetValue<string>().Length > 0)
+            || HasParam(json["error"]));
+
+    // A name in backticks or quotes: `x`, 'x', "x".
+    private static readonly Regex QuotedName = new(
+        @"[`'""][a-z0-9_.:/\-]+[`'""]", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static Refused CarriedFlags(ChatCompletionRequest request) =>
+        (request.Temperature is not null ? Refused.Temperature : Refused.None)
+        | (request.TopP is not null ? Refused.TopP : Refused.None)
+        | (request.TopK is not null ? Refused.TopK : Refused.None);
 
     private static bool IsJson(string body)
     {
