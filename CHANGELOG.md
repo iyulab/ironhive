@@ -3,6 +3,11 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## [Unreleased]
+
+### Fixed
+- **`gpt-6.3-astra` (and `gpt-6.3-astra-healthcare`) get the reasoning efforts they accept.** The capability table had no row for them, so they took the default row and a request with reasoning off sent `none`, which the API answers with a 400 (it accepts `low`, `medium`, `high`, `xhigh` and `max`). `None` and `Minimal` now go out as `low`, as for the other Astra models. Sampling values were already left out for them.
+
 ## 0.84.1 — 2026-12-11
 
 ### Changed

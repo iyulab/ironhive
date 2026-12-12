@@ -153,7 +153,7 @@ public sealed record OpenAIModelCapabilities
         //   parameter: 'temperature' is not supported with this model.» at low / medium / high): gpt-5.1, gpt-5.2, gpt-5.4,
         //   gpt-5.4-mini, gpt-5.4-nano.
         //   Refuse always: gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, gpt-5.2-pro, gpt-5.4-pro, gpt-5.5, gpt-5.5-pro,
-        //   gpt-5.6-luna / -sol / -terra, gpt-6-astra / -luna / -sol, gpt-6.1-sol / -terra, gpt-6.2-astra / -sol (and their
+        //   gpt-5.6-luna / -sol / -terra, gpt-6-astra / -luna / -sol, gpt-6.1-sol / -terra, gpt-6.2-astra / -sol, gpt-6.3-astra (and their
         //   -healthcare variants), o3, o3-pro.
         // Both accepting groups are SupportsSamplingParameters = true: the generator sends the values only on a request that
         // does not reason (CarriesSamplingParameters), which for the gpt-4 family is every request. Every other row, and the
@@ -183,6 +183,9 @@ public sealed record OpenAIModelCapabilities
             ["gpt-6.1-sol"] = new() { ReasoningEfforts = ["low", "medium", "high", "xhigh", "max"] },
             ["gpt-6.2-sol"] = new() { ReasoningEfforts = ["low", "medium", "high", "xhigh", "max"] },
             ["gpt-6.2-astra"] = new() { ReasoningEfforts = ["low", "medium", "high", "xhigh", "max"] },
+            // /v1/responses 2026-12-12 (gpt-6.3-astra and -healthcare): none and minimal are a 400 «Supported values are: 'low',
+            // 'medium', 'high', 'xhigh', and 'max'»; temperature is refused with and without reasoning; tool_choice required is 200.
+            ["gpt-6.3-astra"] = new() { ReasoningEfforts = ["low", "medium", "high", "xhigh", "max"] },
             ["o1"] = oSeries,
             ["o3"] = oSeries,
             ["o4"] = oSeries,

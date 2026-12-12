@@ -53,6 +53,9 @@ public class OpenAIModelCapabilitiesTests
     [InlineData("gpt-6.1-terra", MessageThinkingEffort.None, "none")]
     [InlineData("gpt-6.2-sol", MessageThinkingEffort.XHigh, "xhigh")]
     [InlineData("gpt-6.2-astra", MessageThinkingEffort.Minimal, "low")]
+    [InlineData("gpt-6.3-astra", MessageThinkingEffort.None, "low")]
+    [InlineData("gpt-6.3-astra-healthcare", MessageThinkingEffort.Minimal, "low")]
+    [InlineData("gpt-6.3-astra", MessageThinkingEffort.XHigh, "xhigh")]
     // A model newer than the table is assumed to be the latest generation.
     [InlineData("gpt-7", MessageThinkingEffort.Medium, "medium")]
     public void Effort_IsAValueTheModelAccepts(string model, MessageThinkingEffort effort, string expected)

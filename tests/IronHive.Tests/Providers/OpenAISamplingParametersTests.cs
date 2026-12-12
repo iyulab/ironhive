@@ -40,7 +40,7 @@ public class OpenAISamplingParametersTests
         { "gpt-5.2-pro", "never" }, { "gpt-5.4-pro", "never" }, { "gpt-5.5", "never" }, { "gpt-5.5-pro", "never" },
         { "gpt-5.6-luna", "never" }, { "gpt-5.6-sol", "never" }, { "gpt-5.6-terra", "never" },
         { "gpt-6-astra", "never" }, { "gpt-6-luna", "never" }, { "gpt-6-sol", "never" },
-        { "gpt-6.1-sol", "never" }, { "gpt-6.1-terra", "never" }, { "gpt-6.2-astra", "never" }, { "gpt-6.2-sol", "never" },
+        { "gpt-6.1-sol", "never" }, { "gpt-6.1-terra", "never" }, { "gpt-6.2-astra", "never" }, { "gpt-6.2-sol", "never" }, { "gpt-6.3-astra", "never" },
         { "gpt-6-astra-healthcare", "never" }, { "gpt-6.1-sol-healthcare", "never" }, { "gpt-6.2-sol-healthcare", "never" },
         { "o3", "never" }, { "o3-pro", "never" },
     };
