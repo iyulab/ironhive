@@ -369,10 +369,11 @@ public class ChatCompletionMessageGeneratorTests
     }
 
     [Fact]
-    public void BuildRequest_ToolChoiceNone_WithToolCallsInHistory_StillDeclaresTheTools()
+    public void BuildRequest_ToolChoiceNone_WithToolCallsInHistory_SendsTheCallsAsARecord_WithoutDefinitions()
     {
-        // The final «answer now» round of an agent: the history already holds an assistant tool call
-        // and its result, and the request must still carry the definitions of those tools.
+        // The final «answer now» round of an agent: the history already holds an assistant tool call and its result.
+        // It goes out as a record without call syntax and without definitions - a server that validates the history
+        // against the definitions (#2739's gateways) has no tool call left to check.
         var request = RequestWithTools(ToolChoice.None);
         request.Messages =
         [
@@ -386,9 +387,10 @@ public class ChatCompletionMessageGeneratorTests
         var payload = SerializePayload(ChatCompletionMessageGenerator.BuildRequest(request));
 
         payload.Should().Contain("\"tool_choice\":\"none\"");
-        payload.Should().Contain("\"tools\"");
-        payload.Should().Contain("get_forecast");
-        payload.Should().Contain("call_1");
+        payload.Should().NotContain("\"tools\"");
+        payload.Should().NotContain("\"tool_calls\"");
+        payload.Should().NotContain("\"role\":\"tool\"");
+        payload.Should().Contain("[Result of the tool get_weather run with {}]").And.Contain("sunny");
     }
 
     [Fact]

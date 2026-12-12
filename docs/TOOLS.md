@@ -341,6 +341,10 @@ builder.AddMessageMiddleware(new ToolResultBudgetMiddleware(maxTotalChars: 12_00
   경로에서도 거짓이 아니고(0.26.3 의 «this result was not included» 는 잘린·정확히 채운 경로에서 거짓이었다) 뒤 턴에서 결과가
   더 생략돼도 공지 자리는 옮겨 다니지 않습니다. `ExhaustedNotice` 를 바꿀 때도 결과의 포함 여부를 단정하지 않는 문장을 씁니다.
   이유 없이 도구가 사라지면 모델이 도구 호출을 평문으로 쓸 수 있습니다.
+  Chat Completions 경로(`IronHive.Providers.OpenAI.Compatible`)는 `ToolChoice.None` 요청에 도구 정의를 싣지 않고, 히스토리의
+  이전 호출과 결과를 호출 문법이 아닌 기록(`[Result of the tool <이름> run with <인자>]` + 결과)으로 사용자 턴에 담아 보냅니다.
+  정의가 남아 있거나 히스토리가 그 모델의 호출 문법으로 렌더되면, 로컬 모델(llama-server 의 Qwen · Gemma 계열)이 다시
+  호출하기로 하고 그 호출을 답 본문의 텍스트로 썼습니다(`tool_choice:"none"` 이 서버의 호출 파서를 끄기 때문).
 - 텍스트만 셉니다(이미지 등은 그대로 보냅니다). 잘림 표식은 남은 예산 안에 들어가고, 생략 표식과 공지는 예산에 포함되지 않습니다.
 - 결과별 압축(`TextCompactor`)과 함께 쓸 수 있습니다 — 압축이 먼저, 예산이 그 다음입니다.
 - 버퍼드·스트리밍 호출 모두에 적용됩니다.

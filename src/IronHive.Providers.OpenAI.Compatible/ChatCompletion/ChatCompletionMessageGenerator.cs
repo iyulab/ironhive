@@ -567,10 +567,19 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         var sendsNewName = tokenLimitParameter is TokenLimitParameter.MaxCompletionTokens or TokenLimitParameter.Both;
         var sendsOldName = tokenLimitParameter is TokenLimitParameter.MaxTokens or TokenLimitParameter.Both;
 
+        // A turn that may not call tools ("answer now", the last round of an agent loop) carries no definitions, and an
+        // earlier tool call reaches it as a plain record. Shown a call in the template's own call syntax - or a declared
+        // catalog - a model can still decide to call; with tool_choice:"none" the server's call parser is off, so that
+        // call arrives as answer text. On small local models served by llama-server, leaving out only the definitions
+        // lowered how often that happened but did not stop it; turning the history's calls into a record is what did,
+        // almost always. With no tool call left in the history nothing needs the definitions, so a server that validates
+        // the history against them (an Anthropic-backed gateway refuses assistant tool calls without them) has nothing
+        // to refuse.
+        var answerOnly = request.ToolChoice is NoneToolChoice;
         var built = new ChatCompletionRequest
         {
             Model = request.Model,
-            Messages = BuildMessages(request, carryImageToolResults, instructionsPlacement),
+            Messages = BuildMessages(request, carryImageToolResults, instructionsPlacement, toolHistoryAsRecord: answerOnly),
             Logprobs = request.LogProbabilities is null ? null : true,
             TopLogprobs = request.LogProbabilities is { TopAlternatives: > 0 } lp ? lp.TopAlternatives : null,
             MaxCompletionTokens = sendsNewName ? request.MaxTokens : null,
@@ -580,16 +589,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
             TopK = request.TopK,
             Stop = request.StopSequences,
             ResponseFormat = BuildResponseFormat(request),
-            // NoneToolChoice sends tool_choice:"none" and, while the history holds tool calls, keeps the tool
-            // definitions (OpenAI semantics: the model may not call a tool, the tools stay defined): a server
-            // that validates the history against the definitions - an Anthropic-backed gateway refuses
-            // assistant tool calls without them - needs the catalog on the final «answer now» request of an
-            // agent loop. With no tool call in the history nothing needs the definitions, so they are omitted:
-            // measured on a local llama-server with a Gemma 4 model, a first turn that still declares the tools
-            // under "none" can come back with the model's own tool-call syntax as plain text in the answer, an
-            // empty catalog is the one construction that cannot produce a call, and with a tool result in the
-            // history the model answers the same either way.
-            Tools = request.ToolChoice is NoneToolChoice && !HistoryHasToolCalls(request)
+            Tools = answerOnly
                 ? null
                 : (request.ToolChoice is FunctionToolChoice { Names.Count: > 1 } multi
                     ? request.Tools?.FilterBy(multi.Names)
@@ -715,14 +715,11 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         });
     }
 
-    /// <summary>True when an earlier assistant turn of the request holds a tool call (and its result).</summary>
-    private static bool HistoryHasToolCalls(MessageGenerationRequest request) =>
-        request.Messages.Any(m => m.Content.OfType<ToolMessageContent>().Any());
-
     internal static List<ChatMessage> BuildMessages(
         MessageGenerationRequest request,
         bool carryImageToolResults = false,
-        InstructionsPlacement instructionsPlacement = InstructionsPlacement.SystemAppend)
+        InstructionsPlacement instructionsPlacement = InstructionsPlacement.SystemAppend,
+        bool toolHistoryAsRecord = false)
     {
         var messages = new List<ChatMessage>();
 
@@ -807,7 +804,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
                 {
                     string? text = null;
                     List<ChatToolCall>? toolCalls = null;
-                    var toolOutputs = new List<(string Id, string Output)>();
+                    var toolOutputs = new List<(string Id, string Name, string Arguments, string Output)>();
                     var carriedImages = new List<(string Id, string Name, ImageMessageContent Image)>();
 
                     foreach (var content in group)
@@ -839,7 +836,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
                             var toolOutputText = tool.Output?.ToText(c => c is ImageMessageContent image && carryImageToolResults
                                 ? CarryImage(carriedImages, id, tool.Name, image)
                                 : UnsupportedToolResultContent) ?? string.Empty;
-                            toolOutputs.Add((id, toolOutputText));
+                            toolOutputs.Add((id, tool.Name, tool.Input ?? "{}", toolOutputText));
                         }
                         else
                         {
@@ -847,10 +844,33 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
                         }
                     }
 
-                    if (toolCalls != null)
+                    if (toolCalls != null && toolHistoryAsRecord)
+                    {
+                        // The calls become part of the record of their results: no call syntax, nothing to imitate.
+                        if (text != null)
+                            messages.Add(new AssistantChatMessage { Content = text });
+                        // One user message holds the round's results and their images; it joins the user message before
+                        // it, so the roles still alternate (a template that checks that refuses user, user).
+                        var previous = messages.Count > 0 ? messages[^1] as UserChatMessage : null;
+                        var parts = previous?.Content.ToList() ?? [];
+                        foreach (var (_, name, arguments, output) in toolOutputs)
+                        {
+                            parts.Add(new TextChatMessageContent
+                            {
+                                Text = (parts.Count > 0 ? "\n\n" : string.Empty) + $"[Result of the tool {name} run with {arguments}]\n{output}",
+                            });
+                        }
+                        if (carriedImages.Count > 0)
+                            parts.AddRange(CarriedImagesMessage(carriedImages).Content);
+                        if (previous is not null)
+                            messages[^1] = new UserChatMessage { Content = parts };
+                        else
+                            messages.Add(new UserChatMessage { Content = parts });
+                    }
+                    else if (toolCalls != null)
                     {
                         messages.Add(new AssistantChatMessage { Content = text, ToolCalls = toolCalls });
-                        foreach (var (id, output) in toolOutputs)
+                        foreach (var (id, _, _, output) in toolOutputs)
                             messages.Add(new ToolChatMessage { ToolCallId = id, Content = output });
 
                         // After the round's last tool message: a message between two of them would break the
