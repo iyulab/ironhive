@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using IronHive.Abstractions.Exceptions;
 using IronHive.Abstractions.Messages;
@@ -76,6 +74,23 @@ internal sealed class SamplingParameterNegotiation
 
         // A 400 that named nothing was answered by leaving every sampling value out - once per call.
         internal bool ResentWithoutSampling { get; set; }
+
+        // Where that resend's lesson sits in Learned (-1: none).
+        internal int UnnamedLesson { get; set; } = -1;
+
+        /// <summary>
+        /// The request still failed with a 400 that names nothing after the sampling values were left out, and another part
+        /// of it was left out next: leaving the sampling values out did not cure it, so their refusal is no lesson. They stay
+        /// out of this call (and in its warning), but the next call sends them again and finds out on its own.
+        /// </summary>
+        internal void ForgetUnnamedLesson()
+        {
+            if (UnnamedLesson >= 0)
+            {
+                Learned.RemoveAt(UnnamedLesson);
+                UnnamedLesson = -1;
+            }
+        }
     }
 
     /// <summary>
@@ -102,7 +117,7 @@ internal sealed class SamplingParameterNegotiation
             return false;
         }
 
-        var text = RefusalText(refusal);
+        var text = BadRequestText.Read(refusal);
         var named = Refused.None;
         foreach (var name in Names)
         {
@@ -122,12 +137,13 @@ internal sealed class SamplingParameterNegotiation
             // Nothing named: every sampling value the request carries is left out, once. What the server refused is not
             // known, so the lesson covers all of them - and is kept only if the request is then answered.
             named = CarriedFlags(request);
-            if (named == Refused.None || call.ResentWithoutSampling || !NamesNothing(refusal, text))
+            if (named == Refused.None || call.ResentWithoutSampling || !BadRequestText.NamesNothing(refusal, text))
             {
                 return false;
             }
 
             call.ResentWithoutSampling = true;
+            call.UnnamedLesson = call.Learned.Count;
         }
 
         // The key is the request that was refused: the reasoning negotiation may move the effort before the next send.
@@ -173,59 +189,10 @@ internal sealed class SamplingParameterNegotiation
         }
     }
 
-    // What the server said: the error message of a JSON body (ProviderHttpException.Message is that message, or a status line
-    // when the body has none), and the whole body only when it is not JSON. Lower-cased; a quote is no longer escaped.
-    private static string RefusalText(ProviderHttpException refusal)
-    {
-        var text = refusal.Message;
-        if (refusal.ResponseBody is { Length: > 0 } body && !IsJson(body))
-        {
-            text = $"{text} {body}";
-        }
-
-        return text.ToLowerInvariant().Replace("\\", string.Empty, StringComparison.Ordinal);
-    }
-
-    // The 400 says nothing about what it refused: no quoted name in its text, no sampling parameter named in it, and no
-    // «param» in its JSON body. A text that names something («The model `x` does not exist», «'max_tokens' is too large»)
-    // is about that, not about sampling.
-    private static bool NamesNothing(ProviderHttpException refusal, string text)
-    {
-        if (QuotedName.IsMatch(text) || Names.Any(name => MentionsName(text, name)))
-        {
-            return false;
-        }
-
-        return refusal.ResponseBody is not { Length: > 0 } body || !IsJson(body) || !HasParam(JsonNode.Parse(body));
-    }
-
-    private static bool MentionsName(string text, string name) =>
-        Regex.IsMatch(text, $"(?<![a-z0-9_.]){Regex.Escape(name)}(?![a-z0-9_])", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-
-    private static bool HasParam(JsonNode? node) => node is JsonObject json
-        && ((json["param"] is JsonValue param && param.GetValueKind() == JsonValueKind.String && param.GetValue<string>().Length > 0)
-            || HasParam(json["error"]));
-
-    // A name in backticks or quotes: `x`, 'x', "x".
-    private static readonly Regex QuotedName = new(
-        @"[`'""][a-z0-9_.:/\-]+[`'""]", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-
     private static Refused CarriedFlags(ChatCompletionRequest request) =>
         (request.Temperature is not null ? Refused.Temperature : Refused.None)
         | (request.TopP is not null ? Refused.TopP : Refused.None)
         | (request.TopK is not null ? Refused.TopK : Refused.None);
-
-    private static bool IsJson(string body)
-    {
-        try
-        {
-            return JsonNode.Parse(body) is JsonObject or JsonArray;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
 
     private static void Drop(ChatCompletionRequest request, Refused refused, List<string> leftOut)
     {
@@ -281,7 +248,7 @@ internal sealed class SamplingParameterNegotiation
     // backticks or quotes, directly followed by «is deprecated» / «is not supported» / «does not support», or directly
     // preceded by «unsupported parameter» and its kin. Wording about the value alone («must be between 0 and 2», «invalid
     // value») is not a refusal.
-    private static Regex BuildRefusal(string name)
+    internal static Regex BuildRefusal(string name)
     {
         const string quote = "['\"`]?";
         var bare = $"(?<![a-z0-9_.]){quote}{Regex.Escape(name)}{quote}(?![a-z0-9_])";

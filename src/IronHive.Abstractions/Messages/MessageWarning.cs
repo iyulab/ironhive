@@ -46,6 +46,17 @@ public sealed record MessageWarning(string Code, string Message)
     }
 
     /// <summary>
+    /// 모델이 응답 형식(<c>response_format</c> — JSON 모드나 JSON 스키마)을 받지 않아 형식 없이 요청을 보냈습니다. 답은 형식 보장이
+    /// 없으니, JSON 이 필요한 호출자는 이 경고를 보고 답을 직접 검증합니다.
+    /// </summary>
+    /// <param name="model">요청한 모델.</param>
+    /// <param name="format">뺀 형식의 종류 — <c>json_object</c> 또는 <c>json_schema</c>.</param>
+    public static MessageWarning ResponseFormatNotApplied(string model, string format) =>
+        new(MessageWarningCodes.ResponseFormatNotApplied,
+            $"The model '{model}' does not accept the response format {format}: the request was sent without it, " +
+            "so the reply is not held to that format.");
+
+    /// <summary>
     /// <see cref="SamplingParametersNotApplied"/> 의 조건 — 생각(추론)하는 요청은 샘플링 값을 받지 않습니다
     /// (Anthropic 의 thinking, OpenAI 의 <c>reasoning.effort</c> 가 <c>none</c> 보다 높은 요청).
     /// </summary>
@@ -69,4 +80,7 @@ public static class MessageWarningCodes
 
     /// <summary>모델이 받지 않는 샘플링 값을 요청에 싣지 않았습니다 — <see cref="MessageWarning.SamplingParametersNotApplied"/>.</summary>
     public const string SamplingParametersNotApplied = "sampling_parameters_not_applied";
+
+    /// <summary>모델이 받지 않는 응답 형식을 요청에 싣지 않았습니다 — <see cref="MessageWarning.ResponseFormatNotApplied"/>.</summary>
+    public const string ResponseFormatNotApplied = "response_format_not_applied";
 }

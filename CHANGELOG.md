@@ -5,6 +5,12 @@ changes are expected and used freely for structural correctness.
 
 ## [Unreleased]
 
+### Changed
+- **Breaking by observation: the Chat Completions adapter leaves out a response format the model refuses, instead of failing the call.** A model that takes no JSON mode (or no JSON schema) failed every call that set `OutputFormat` - also behind a gateway that passes the refusal on as a 400 naming nothing (`{"error":{"message":"The upstream rejected the request (HTTP 400).","param":null}}`). A 400 that refuses `response_format` for the model is now answered by sending the request again without it; a 400 that names nothing is answered first without the sampling values (as in 0.84.1) and then without the format. Once a request without the format is answered, the refusal is remembered for the endpoint, model, reasoning state and kind of format (`json_object`, `json_schema`) - and when the format was the cure, the sampling values are not remembered as refused. A 400 about the format's value (an invalid schema) still surfaces. Migration: a caller that relies on the reply's format reads the new warning and validates the reply itself.
+
+### Added
+- **`MessageWarning.ResponseFormatNotApplied(model, format)`** and the code `MessageWarningCodes.ResponseFormatNotApplied` (`"response_format_not_applied"`): the request was sent without the caller's response format because the model does not accept it, so the reply is not held to that format. It is on every call that left the format out.
+
 ### Fixed
 - **`gpt-6.3-astra` (and `gpt-6.3-astra-healthcare`) get the reasoning efforts they accept.** The capability table had no row for them, so they took the default row and a request with reasoning off sent `none`, which the API answers with a 400 (it accepts `low`, `medium`, `high`, `xhigh` and `max`). `None` and `Minimal` now go out as `low`, as for the other Astra models. Sampling values were already left out for them.
 
