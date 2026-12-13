@@ -752,7 +752,7 @@ public class GoogleAIMessageGenerator : IMessageGenerator
 
         // 도구 변환
         List<Tool>? tools = null;
-        if (request.Tools?.Any() == true)
+        if (request.Tools is { Count: > 0 })
         {
             tools =
             [

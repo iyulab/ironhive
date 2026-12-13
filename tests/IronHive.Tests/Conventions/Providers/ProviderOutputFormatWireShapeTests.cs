@@ -92,7 +92,7 @@ public class ProviderOutputFormatWireShapeTests
         // format is the {"type":"json_schema","schema":{...}} envelope. Putting the schema itself in the envelope's
         // place made its "type":"object" the format type, and the API rejects that (400) — every structured-output
         // request to Anthropic failed that way until 0.30.0.
-        var format = JsonDocument.Parse(wire).RootElement.GetProperty("BodyData").GetProperty("output_config").GetProperty("format");
+        var format = JsonElement.Parse(wire).GetProperty("BodyData").GetProperty("output_config").GetProperty("format");
         format.GetProperty("type").GetString().Should().Be("json_schema");
         format.GetProperty("schema").GetProperty("properties").GetProperty("city").GetProperty("type").GetString().Should().Be("string");
         format.GetProperty("schema").GetProperty("additionalProperties").GetBoolean().Should().BeFalse();
@@ -111,7 +111,7 @@ public class ProviderOutputFormatWireShapeTests
     [Fact]
     public void OpenAIResponses_JsonMode_IsJsonObject()
     {
-        var wire = JsonDocument.Parse(OpenAITextFormat(OutputFormat.Json)).RootElement;
+        var wire = JsonElement.Parse(OpenAITextFormat(OutputFormat.Json));
 
         wire.GetProperty("type").GetString().Should().Be("json_object");
     }
@@ -131,7 +131,7 @@ public class ProviderOutputFormatWireShapeTests
     {
         var chatRequest = ChatCompletionMessageGenerator.BuildRequest(Request("gpt-4o", OutputFormat.Json));
 
-        var wire = JsonDocument.Parse(JsonSerializer.Serialize(chatRequest.ResponseFormat)).RootElement;
+        var wire = JsonElement.Parse(JsonSerializer.Serialize(chatRequest.ResponseFormat));
         wire.GetProperty("type").GetString().Should().Be("json_object");
         wire.TryGetProperty("json_schema", out _).Should().BeFalse();
     }

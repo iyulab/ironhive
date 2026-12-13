@@ -64,7 +64,7 @@ public sealed class ChatCompletionsEndpointTests
         await using var host = await EndpointHost.StartAsync(e => e.MapOpenAIChatCompletions("/v1/chat/completions", served));
         var client = ProviderClientFactory.Create(Declare(host.Origin), "model-a");
         var weather = AIFunctionFactory.CreateDeclaration("get_weather", "Weather of a city",
-            JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""").RootElement);
+            JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}"""));
         var options = new ChatOptions { Tools = [weather] };
         var cancellationToken = TestContext.Current.CancellationToken;
 
@@ -173,9 +173,9 @@ public sealed class ChatCompletionsEndpointTests
         var (missing, missingBody) = await host.Post("/v1/chat/completions", """{"model":"b","messages":[{"role":"user","content":"u"}]}""");
 
         ok.Should().Be(HttpStatusCode.OK);
-        JsonDocument.Parse(okBody).RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString().Should().Be("from a");
+        JsonElement.Parse(okBody).GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString().Should().Be("from a");
         missing.Should().Be(HttpStatusCode.NotFound);
-        var error = JsonDocument.Parse(missingBody).RootElement.GetProperty("error");
+        var error = JsonElement.Parse(missingBody).GetProperty("error");
         error.GetProperty("code").GetString().Should().Be("model_not_found");
         error.GetProperty("param").GetString().Should().Be("model");
     }
@@ -199,7 +199,7 @@ public sealed class ChatCompletionsEndpointTests
         var (status, text) = await host.Post("/v1/chat/completions", body);
 
         status.Should().Be(HttpStatusCode.BadRequest);
-        var error = JsonDocument.Parse(text).RootElement.GetProperty("error");
+        var error = JsonElement.Parse(text).GetProperty("error");
         error.GetProperty("type").GetString().Should().Be("invalid_request_error");
         error.GetProperty("message").GetString().Should().Contain(messagePart);
         (error.GetProperty("param").ValueKind == JsonValueKind.Null ? null : error.GetProperty("param").GetString()).Should().Be(param);
@@ -222,7 +222,7 @@ public sealed class ChatCompletionsEndpointTests
         var (openStatus, openText) = await open.Post("/v1/chat/completions", body);
 
         status.Should().Be(HttpStatusCode.InternalServerError);
-        JsonDocument.Parse(text).RootElement.GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
+        JsonElement.Parse(text).GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
         text.Should().NotContain("sk-secret").And.NotContain("internal.example");
         openStatus.Should().Be(HttpStatusCode.InternalServerError);
         openText.Should().Contain("sk-secret");
@@ -237,7 +237,7 @@ public sealed class ChatCompletionsEndpointTests
         var (status, text) = await host.Post("/v1/chat/completions", """{"model":"m","messages":[{"role":"user","content":"u"}]}""");
 
         status.Should().Be((HttpStatusCode)429);
-        JsonDocument.Parse(text).RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be("rate_limit_exceeded");
+        JsonElement.Parse(text).GetProperty("error").GetProperty("code").GetString().Should().Be("rate_limit_exceeded");
     }
 
     [Fact]
@@ -257,10 +257,10 @@ public sealed class ChatCompletionsEndpointTests
         var (status2, text2) = await hookFails.Post("/v1/chat/completions", body);
 
         status1.Should().Be(HttpStatusCode.InternalServerError);
-        JsonDocument.Parse(text1).RootElement.GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
+        JsonElement.Parse(text1).GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
         text1.Should().NotContain("hunter2");
         status2.Should().Be(HttpStatusCode.InternalServerError);
-        JsonDocument.Parse(text2).RootElement.GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
+        JsonElement.Parse(text2).GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
         text2.Should().NotContain("hunter2");
         served.Calls.Should().Be(0, "a failed hook does not reach the chat client");
     }
@@ -293,7 +293,7 @@ public sealed class ChatCompletionsEndpointTests
             """{"model":"m","messages":[{"role":"user","content":"a message that is longer than sixty-four bytes in total"}]}""");
 
         status.Should().Be(HttpStatusCode.RequestEntityTooLarge);
-        JsonDocument.Parse(text).RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be("request_too_large");
+        JsonElement.Parse(text).GetProperty("error").GetProperty("code").GetString().Should().Be("request_too_large");
         served.Calls.Should().Be(0);
     }
 
@@ -346,7 +346,7 @@ public sealed class ChatCompletionsEndpointTests
         await using var host = await EndpointHost.StartAsync(e => e.MapOpenAIChatCompletions("/v1/chat/completions", served));
         var client = ProviderClientFactory.Create(Declare(host.Origin), "model-a");
         var weather = AIFunctionFactory.CreateDeclaration("get_weather", "Weather of a city",
-            JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}""").RootElement);
+            JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}"""));
 
         var updates = new List<ChatResponseUpdate>();
         await foreach (var update in client.GetStreamingResponseAsync("weather in Busan?", new ChatOptions { Tools = [weather] }, TestContext.Current.CancellationToken))
@@ -381,7 +381,7 @@ public sealed class ChatCompletionsEndpointTests
         var events = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
         events.Should().OnlyContain(e => e.StartsWith("data: ", StringComparison.Ordinal));
         events[^1].Should().Be("data: [DONE]");
-        var chunks = events[..^1].Select(e => JsonDocument.Parse(e["data: ".Length..]).RootElement).ToList();
+        var chunks = events[..^1].Select(e => JsonElement.Parse(e["data: ".Length..])).ToList();
         chunks.Should().OnlyContain(c => c.GetProperty("object").GetString() == "chat.completion.chunk");
         chunks.Select(c => c.GetProperty("id").GetString()).Distinct().Should().ContainSingle("one id for the whole stream");
         chunks[0].GetProperty("model").GetString().Should().Be("served-model");
@@ -418,7 +418,7 @@ public sealed class ChatCompletionsEndpointTests
 
         status.Should().Be(HttpStatusCode.InternalServerError);
         contentType.Should().Be("application/json");
-        JsonDocument.Parse(body).RootElement.GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
+        JsonElement.Parse(body).GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
         body.Should().NotContain("sk-secret");
     }
 
@@ -434,7 +434,7 @@ public sealed class ChatCompletionsEndpointTests
 
         status.Should().Be(HttpStatusCode.InternalServerError);
         contentType.Should().Be("application/json");
-        JsonDocument.Parse(body).RootElement.GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
+        JsonElement.Parse(body).GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
         body.Should().NotContain("sk-secret");
     }
 
@@ -452,7 +452,7 @@ public sealed class ChatCompletionsEndpointTests
         contentType.Should().Be("text/event-stream");
         var events = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
         events.Should().NotContain("data: [DONE]");
-        var last = JsonDocument.Parse(events[^1]["data: ".Length..]).RootElement;
+        var last = JsonElement.Parse(events[^1]["data: ".Length..]);
         last.GetProperty("error").GetProperty("type").GetString().Should().Be("server_error");
         body.Should().Contain("partial").And.NotContain("sk-secret");
     }

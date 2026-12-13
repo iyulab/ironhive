@@ -234,7 +234,7 @@ internal sealed class GeminiGenerateContentCodec(bool streaming) : IWireCodec
                     ? jsonSchema.Clone()
                     : declaration.TryGetProperty("parameters", out var parameters) && parameters.ValueKind == JsonValueKind.Object
                         ? LowerCaseTypes(parameters)
-                        : JsonDocument.Parse("""{"type":"object","properties":{}}""").RootElement.Clone();
+                        : JsonElement.Parse("""{"type":"object","properties":{}}""").Clone();
                 result.Add(AIFunctionFactory.CreateDeclaration(name, GetString(declaration, "description"), schema));
             }
 
@@ -267,7 +267,7 @@ internal sealed class GeminiGenerateContentCodec(bool streaming) : IWireCodec
     {
         var node = JsonNode.Parse(schema.GetRawText())!;
         Lower(node);
-        return JsonDocument.Parse(node.ToJsonString()).RootElement.Clone();
+        return JsonElement.Parse(node.ToJsonString()).Clone();
 
         static void Lower(JsonNode? current)
         {

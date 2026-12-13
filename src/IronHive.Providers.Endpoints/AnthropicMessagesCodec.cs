@@ -267,7 +267,7 @@ internal sealed class AnthropicMessagesCodec : IWireCodec
 
             var schema = tool.TryGetProperty("input_schema", out var inputSchema) && inputSchema.ValueKind == JsonValueKind.Object
                 ? inputSchema.Clone()
-                : JsonDocument.Parse("""{"type":"object","properties":{}}""").RootElement.Clone();
+                : JsonElement.Parse("""{"type":"object","properties":{}}""").Clone();
             result.Add(AIFunctionFactory.CreateDeclaration(name, GetString(tool, "description"), schema));
             index++;
         }

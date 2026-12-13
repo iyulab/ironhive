@@ -62,7 +62,7 @@ public sealed class AnthropicMessagesEndpointTests
         await using var host = await EndpointHost.StartAsync(e => e.MapAnthropicMessages("/v1/messages", served));
         var client = ProviderClientFactory.Create(Declare(host.Origin), "claude-served");
         var weather = AIFunctionFactory.CreateDeclaration("get_weather", "Weather of a city",
-            JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""").RootElement);
+            JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}"""));
         var options = new ChatOptions { Tools = [weather], ToolMode = ChatToolMode.RequireAny };
         var cancellationToken = TestContext.Current.CancellationToken;
 
@@ -120,7 +120,7 @@ public sealed class AnthropicMessagesEndpointTests
         await using var host = await EndpointHost.StartAsync(e => e.MapAnthropicMessages("/v1/messages", served));
         var client = ProviderClientFactory.Create(Declare(host.Origin), "claude-served");
         var weather = AIFunctionFactory.CreateDeclaration("get_weather", "Weather of a city",
-            JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}""").RootElement);
+            JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}"""));
 
         var updates = new List<ChatResponseUpdate>();
         await foreach (var update in client.GetStreamingResponseAsync("go", new ChatOptions { Tools = [weather] }, TestContext.Current.CancellationToken))
@@ -154,7 +154,7 @@ public sealed class AnthropicMessagesEndpointTests
         contentType.Should().Be("text/event-stream");
         var events = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
             .Select(e => e.Split('\n', 2))
-            .Select(parts => (Name: parts[0]["event: ".Length..], Data: JsonDocument.Parse(parts[1]["data: ".Length..]).RootElement))
+            .Select(parts => (Name: parts[0]["event: ".Length..], Data: JsonElement.Parse(parts[1]["data: ".Length..])))
             .ToList();
         events.Select(e => e.Name).Should().Equal(
             "message_start",
@@ -220,7 +220,7 @@ public sealed class AnthropicMessagesEndpointTests
         var (status, text) = await host.Post("/v1/messages", body);
 
         status.Should().Be(HttpStatusCode.BadRequest);
-        var root = JsonDocument.Parse(text).RootElement;
+        var root = JsonElement.Parse(text);
         root.GetProperty("type").GetString().Should().Be("error");
         root.GetProperty("error").GetProperty("type").GetString().Should().Be("invalid_request_error");
         root.GetProperty("error").GetProperty("message").GetString().Should().Contain(messagePart).And.Contain(param);
@@ -238,9 +238,9 @@ public sealed class AnthropicMessagesEndpointTests
         var (failed, failedBody) = await host.Post("/v1/messages", """{"model":"known","max_tokens":5,"messages":[{"role":"user","content":"u"}]}""");
 
         missing.Should().Be(HttpStatusCode.NotFound);
-        JsonDocument.Parse(missingBody).RootElement.GetProperty("error").GetProperty("type").GetString().Should().Be("not_found_error");
+        JsonElement.Parse(missingBody).GetProperty("error").GetProperty("type").GetString().Should().Be("not_found_error");
         failed.Should().Be(HttpStatusCode.InternalServerError);
-        JsonDocument.Parse(failedBody).RootElement.GetProperty("error").GetProperty("type").GetString().Should().Be("api_error");
+        JsonElement.Parse(failedBody).GetProperty("error").GetProperty("type").GetString().Should().Be("api_error");
         failedBody.Should().NotContain("sk-secret");
     }
 

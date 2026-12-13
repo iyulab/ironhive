@@ -242,7 +242,7 @@ internal sealed class OpenAIResponsesCodec : IWireCodec
 
             var schema = tool.TryGetProperty("parameters", out var parameters) && parameters.ValueKind == JsonValueKind.Object
                 ? parameters.Clone()
-                : JsonDocument.Parse("""{"type":"object","properties":{}}""").RootElement.Clone();
+                : JsonElement.Parse("""{"type":"object","properties":{}}""").Clone();
             result.Add(AIFunctionFactory.CreateDeclaration(name, GetString(tool, "description"), schema));
             index++;
         }

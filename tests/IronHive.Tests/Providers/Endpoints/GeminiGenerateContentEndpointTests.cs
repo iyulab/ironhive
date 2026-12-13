@@ -66,7 +66,7 @@ public sealed class GeminiGenerateContentEndpointTests
         await using var host = await EndpointHost.StartAsync(e => e.MapGeminiGenerateContent("/v1beta", served));
         var client = ProviderClientFactory.Create(Declare(host.Origin), "gemini-served");
         var weather = AIFunctionFactory.CreateDeclaration("get_weather", "Weather of a city",
-            JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""").RootElement);
+            JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}"""));
         var options = new ChatOptions { Tools = [weather] };
         var cancellationToken = TestContext.Current.CancellationToken;
 
@@ -120,7 +120,7 @@ public sealed class GeminiGenerateContentEndpointTests
         await using var host = await EndpointHost.StartAsync(e => e.MapGeminiGenerateContent("/v1beta", served));
         var client = ProviderClientFactory.Create(Declare(host.Origin), "gemini-served");
         var weather = AIFunctionFactory.CreateDeclaration("get_weather", "Weather of a city",
-            JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}""").RootElement);
+            JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}"""));
 
         var updates = new List<ChatResponseUpdate>();
         await foreach (var update in client.GetStreamingResponseAsync("go", new ChatOptions { Tools = [weather] }, TestContext.Current.CancellationToken))
@@ -152,7 +152,7 @@ public sealed class GeminiGenerateContentEndpointTests
         contentType.Should().Be("text/event-stream");
         var events = body.Split("\r\n\r\n", StringSplitOptions.RemoveEmptyEntries);
         events.Should().OnlyContain(e => e.StartsWith("data: ", StringComparison.Ordinal));
-        var chunks = events.Select(e => JsonDocument.Parse(e["data: ".Length..]).RootElement).ToList();
+        var chunks = events.Select(e => JsonElement.Parse(e["data: ".Length..])).ToList();
         chunks.Should().HaveCount(3, "one chunk per text delta and a closing chunk");
         string Text(JsonElement chunk) => chunk.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts")[0].GetProperty("text").GetString()!;
         Text(chunks[0]).Should().Be("A");
@@ -224,7 +224,7 @@ public sealed class GeminiGenerateContentEndpointTests
         var (status, text) = await host.Post(Generate, body);
 
         status.Should().Be(HttpStatusCode.BadRequest);
-        var error = JsonDocument.Parse(text).RootElement.GetProperty("error");
+        var error = JsonElement.Parse(text).GetProperty("error");
         error.GetProperty("code").GetInt32().Should().Be(400);
         error.GetProperty("status").GetString().Should().Be("INVALID_ARGUMENT");
         error.GetProperty("message").GetString().Should().Contain(messagePart);
@@ -248,9 +248,9 @@ public sealed class GeminiGenerateContentEndpointTests
         var (failed, failedBody) = await host.Post("/v1beta/models/known:generateContent", body);
 
         missing.Should().Be(HttpStatusCode.NotFound);
-        JsonDocument.Parse(missingBody).RootElement.GetProperty("error").GetProperty("status").GetString().Should().Be("NOT_FOUND");
+        JsonElement.Parse(missingBody).GetProperty("error").GetProperty("status").GetString().Should().Be("NOT_FOUND");
         failed.Should().Be(HttpStatusCode.InternalServerError);
-        JsonDocument.Parse(failedBody).RootElement.GetProperty("error").GetProperty("status").GetString().Should().Be("INTERNAL");
+        JsonElement.Parse(failedBody).GetProperty("error").GetProperty("status").GetString().Should().Be("INTERNAL");
         failedBody.Should().NotContain("sk-secret");
     }
 
@@ -266,7 +266,7 @@ public sealed class GeminiGenerateContentEndpointTests
 
         status.Should().Be(HttpStatusCode.OK, "the stream had started");
         var events = body.Split("\r\n\r\n", StringSplitOptions.RemoveEmptyEntries);
-        JsonDocument.Parse(events[^1]["data: ".Length..]).RootElement.GetProperty("error").GetProperty("status").GetString().Should().Be("INTERNAL");
+        JsonElement.Parse(events[^1]["data: ".Length..]).GetProperty("error").GetProperty("status").GetString().Should().Be("INTERNAL");
         body.Should().Contain("partial").And.NotContain("sk-secret");
     }
 

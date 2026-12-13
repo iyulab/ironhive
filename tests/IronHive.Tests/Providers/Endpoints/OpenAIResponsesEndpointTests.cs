@@ -60,7 +60,7 @@ public sealed class OpenAIResponsesEndpointTests
         await using var host = await EndpointHost.StartAsync(e => e.MapOpenAIResponses("/v1/responses", served));
         var client = ProviderClientFactory.Create(Declare(host.Origin), "model-a");
         var weather = AIFunctionFactory.CreateDeclaration("get_weather", "Weather of a city",
-            JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}""").RootElement);
+            JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}"""));
         var options = new ChatOptions { Tools = [weather], ToolMode = ChatToolMode.RequireAny };
         var cancellationToken = TestContext.Current.CancellationToken;
 
@@ -117,7 +117,7 @@ public sealed class OpenAIResponsesEndpointTests
         await using var host = await EndpointHost.StartAsync(e => e.MapOpenAIResponses("/v1/responses", served));
         var client = ProviderClientFactory.Create(Declare(host.Origin), "model-a");
         var weather = AIFunctionFactory.CreateDeclaration("get_weather", "Weather of a city",
-            JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}""").RootElement);
+            JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}"""));
 
         var updates = new List<ChatResponseUpdate>();
         await foreach (var update in client.GetStreamingResponseAsync("go", new ChatOptions { Tools = [weather] }, TestContext.Current.CancellationToken))
@@ -149,7 +149,7 @@ public sealed class OpenAIResponsesEndpointTests
         contentType.Should().Be("text/event-stream");
         var events = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
             .Select(e => e.Split('\n', 2))
-            .Select(parts => (Name: parts[0]["event: ".Length..], Data: JsonDocument.Parse(parts[1]["data: ".Length..]).RootElement))
+            .Select(parts => (Name: parts[0]["event: ".Length..], Data: JsonElement.Parse(parts[1]["data: ".Length..])))
             .ToList();
         events.Select(e => e.Name).Should().Equal(
             "response.created", "response.in_progress",
@@ -229,7 +229,7 @@ public sealed class OpenAIResponsesEndpointTests
         var (status, text) = await host.Post("/v1/responses", body);
 
         status.Should().Be(HttpStatusCode.BadRequest);
-        var error = JsonDocument.Parse(text).RootElement.GetProperty("error");
+        var error = JsonElement.Parse(text).GetProperty("error");
         error.GetProperty("type").GetString().Should().Be("invalid_request_error");
         error.GetProperty("message").GetString().Should().Contain(messagePart);
         error.GetProperty("param").GetString().Should().Be(param);
@@ -247,7 +247,7 @@ public sealed class OpenAIResponsesEndpointTests
         var (failed, failedBody) = await host.Post("/v1/responses", """{"model":"known","input":"u"}""");
 
         missing.Should().Be(HttpStatusCode.NotFound);
-        JsonDocument.Parse(missingBody).RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be("model_not_found");
+        JsonElement.Parse(missingBody).GetProperty("error").GetProperty("code").GetString().Should().Be("model_not_found");
         failed.Should().Be(HttpStatusCode.InternalServerError);
         failedBody.Should().NotContain("sk-secret");
     }
@@ -277,7 +277,7 @@ public sealed class OpenAIResponsesEndpointTests
         var (status, body) = await host.Post("/v1/responses", """{"model":"m","input":"u"}""");
 
         status.Should().Be(HttpStatusCode.OK);
-        var root = JsonDocument.Parse(body).RootElement;
+        var root = JsonElement.Parse(body);
         root.GetProperty("status").GetString().Should().Be("incomplete");
         root.GetProperty("incomplete_details").GetProperty("reason").GetString().Should().Be("max_output_tokens");
     }

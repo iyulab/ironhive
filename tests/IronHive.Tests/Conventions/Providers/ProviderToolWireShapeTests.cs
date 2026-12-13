@@ -34,7 +34,7 @@ public class ProviderToolWireShapeTests
     public static TheoryData<string, object?> SchemaShapes => new()
     {
         { "JsonObject", JsonNode.Parse(Schema)!.AsObject() },
-        { "JsonElement", JsonDocument.Parse(Schema).RootElement.Clone() },
+        { "JsonElement", JsonElement.Parse(Schema).Clone() },
     };
 
     private static ITool Tool(object? parameters, string name = "read_file")
@@ -86,7 +86,7 @@ public class ProviderToolWireShapeTests
         var chatRequest = ChatCompletionMessageGenerator.BuildRequest(Request("gpt-4o", Tool(parameters)));
 
         var wire = JsonSerializer.Serialize(chatRequest.Tools!.Single().Function.Parameters);
-        AssertObjectSchema(JsonDocument.Parse(wire).RootElement, shape);
+        AssertObjectSchema(JsonElement.Parse(wire), shape);
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public class ProviderToolWireShapeTests
     {
         var chatRequest = ChatCompletionMessageGenerator.BuildRequest(Request("gpt-4o", Tool(null)));
 
-        var schema = JsonDocument.Parse(JsonSerializer.Serialize(chatRequest.Tools!.Single().Function.Parameters)).RootElement;
+        var schema = JsonElement.Parse(JsonSerializer.Serialize(chatRequest.Tools!.Single().Function.Parameters));
         schema.GetProperty("type").GetString().Should().Be("object");
     }
 
@@ -108,7 +108,7 @@ public class ProviderToolWireShapeTests
 
         var declaration = config.Tools!.Single().FunctionDeclarations!.Single();
         var wire = JsonSerializer.Serialize(declaration.ParametersJsonSchema);
-        AssertObjectSchema(JsonDocument.Parse(wire).RootElement, shape);
+        AssertObjectSchema(JsonElement.Parse(wire), shape);
     }
 
     [Theory]
@@ -120,7 +120,7 @@ public class ProviderToolWireShapeTests
         var options = (CreateResponseOptions)build.Invoke(null, [Request("gpt-5", Tool(parameters)), null])!;
 
         var wire = ModelReaderWriter.Write(options.Tools.Single()).ToString();
-        var schema = JsonDocument.Parse(wire).RootElement.GetProperty("parameters");
+        var schema = JsonElement.Parse(wire).GetProperty("parameters");
         AssertObjectSchema(schema, shape);
     }
 

@@ -71,7 +71,7 @@ public class GpuStackSchemaTypeListTests
     [Fact]
     public void Stripping_ReadsAJsonElementSchemaToo()
     {
-        var element = JsonDocument.Parse(Schema).RootElement;
+        var element = JsonElement.Parse(Schema);
 
         var sent = SentParameters(ChatCompletionMessageGenerator.BuildRequest(Request(element), stripNullFromSchemaTypeLists: true));
 

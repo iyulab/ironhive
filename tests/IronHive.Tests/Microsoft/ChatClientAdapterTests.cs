@@ -345,7 +345,7 @@ public class ChatClientAdapterTests : IDisposable
     public async Task JsonResponseFormat_WithSchema_CarriesThatSchema()
     {
         var capturedRequest = SetupGeneratorReturns();
-        var schema = JsonDocument.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}""").RootElement;
+        var schema = JsonElement.Parse("""{"type":"object","properties":{"city":{"type":"string"}}}""");
         var options = new ChatOptions { ResponseFormat = ChatResponseFormat.ForJsonSchema(schema) };
 
         await _adapter.GetResponseAsync([new ChatMessage(ChatRole.User, "Hi")], options, TestContext.Current.CancellationToken);

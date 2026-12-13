@@ -51,7 +51,7 @@ public class OutputFormatTests
     [Fact]
     public void For_JsonElement_ConvertsToNode()
     {
-        var element = JsonDocument.Parse("""{"type":"object"}""").RootElement;
+        var element = JsonElement.Parse("""{"type":"object"}""");
 
         var format = OutputFormat.For(element);
 

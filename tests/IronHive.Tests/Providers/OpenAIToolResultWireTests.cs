@@ -31,7 +31,7 @@ public class OpenAIToolResultWireTests
         };
         var options = OpenAIMessageGenerator.BuildOptions(
             new MessageGenerationRequest { Model = "gpt-4.1", Messages = [Message.User("chart?"), Message.Assistant(tool)] }, null);
-        var body = JsonDocument.Parse(ModelReaderWriter.Write(options).ToString()).RootElement;
+        var body = JsonElement.Parse(ModelReaderWriter.Write(options).ToString());
 
         var output = body.GetProperty("input").EnumerateArray()
             .Single(i => i.TryGetProperty("type", out var t) && t.GetString() == "function_call_output");

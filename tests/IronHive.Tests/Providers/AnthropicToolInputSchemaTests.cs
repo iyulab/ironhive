@@ -48,13 +48,13 @@ public class AnthropicToolInputSchemaTests
 
     // MessageCreateParams.ToString() renders {"HeaderData":…,"QueryData":…,"BodyData":{…request body…}}.
     private static JsonElement InputSchemaOf(string wire)
-        => JsonDocument.Parse(wire).RootElement.GetProperty("BodyData").GetProperty("tools").EnumerateArray().First()
+        => JsonElement.Parse(wire).GetProperty("BodyData").GetProperty("tools").EnumerateArray().First()
             .GetProperty("input_schema");
 
     public static TheoryData<string, object> EveryParameterShape => new()
     {
         { "JsonObject", JsonNode.Parse(Schema)!.AsObject() },
-        { "JsonElement", JsonDocument.Parse(Schema).RootElement.Clone() },
+        { "JsonElement", JsonElement.Parse(Schema).Clone() },
         { "JsonNode", JsonNode.Parse(Schema)! },
         { "string", Schema },
         { "POCO", new { type = "object", properties = new { path = new { type = "string" } }, required = new List<string> { "path" } } },
@@ -92,7 +92,7 @@ public class AnthropicToolInputSchemaTests
     [Fact]
     public void ToInputSchema_NonObjectShapes_FallBackToEmptyObjectSchema()
     {
-        foreach (var bad in new object?[] { JsonNode.Parse("[1,2]"), JsonDocument.Parse("\"text\"").RootElement.Clone(), "not json", 42 })
+        foreach (var bad in new object?[] { JsonNode.Parse("[1,2]"), JsonElement.Parse("\"text\"").Clone(), "not json", 42 })
         {
             var dict = AnthropicHelper.ToInputSchema(bad);
             dict["type"].GetString().Should().Be("object", $"{bad?.GetType().Name} is not an object schema");

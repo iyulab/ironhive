@@ -29,7 +29,7 @@ public class SequentialOrchestrator : OrchestratorBase
         IEnumerable<Message> messages,
         CancellationToken cancellationToken = default)
     {
-        if (!Agents.Any())
+        if (Agents.Count == 0)
         {
             return OrchestrationResult.Failure("No agents registered in the orchestrator.");
         }
@@ -134,7 +134,7 @@ public class SequentialOrchestrator : OrchestratorBase
         IEnumerable<Message> messages,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (!Agents.Any())
+        if (Agents.Count == 0)
         {
             yield return new OrchestrationStreamEvent
             {

@@ -17,7 +17,7 @@ public class OpenAIStatelessRequestTests
     private static JsonElement Body(MessageGenerationRequest request)
     {
         var options = OpenAIMessageGenerator.BuildOptions(request, null);
-        return JsonDocument.Parse(ModelReaderWriter.Write(options).ToString()).RootElement.Clone();
+        return JsonElement.Parse(ModelReaderWriter.Write(options).ToString()).Clone();
     }
 
     [Fact]
