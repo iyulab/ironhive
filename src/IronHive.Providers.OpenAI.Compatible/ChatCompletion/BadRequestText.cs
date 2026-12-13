@@ -18,6 +18,7 @@ internal static class BadRequestText
         SamplingParameterNegotiation.TopP,
         SamplingParameterNegotiation.TopK,
         ResponseFormatNegotiation.ResponseFormat,
+        "reasoning_effort",
     ];
 
     /// <summary>

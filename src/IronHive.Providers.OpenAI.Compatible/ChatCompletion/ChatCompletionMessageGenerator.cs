@@ -72,7 +72,8 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
     }
 
     // How many times one call is sent again in a changed shape. A server names one thing per 400, and one call can need its
-    // reasoning effort moved and more than one sampling parameter left out.
+    // reasoning effort moved and more than one sampling parameter left out - or, for a 400 that names nothing, the sampling
+    // values left out, the effort moved and the format left out.
     private const int MaxAdaptations = 3;
 
     /// <summary>
@@ -88,6 +89,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         CancellationToken cancellationToken)
     {
         // In this order: what is known about a sampling parameter depends on whether the request reasons.
+        var effort = new ReasoningEffortNegotiation.Call(request);
         _reasoningEffort.Apply(request);
         var sampling = _samplingParameters.Begin(request);
         var format = _responseFormat.Begin(request);
@@ -96,11 +98,11 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
             try
             {
                 var response = await _client.PostAsync(request, headers, cancellationToken);
-                Answered(request, sampling, format, warnings);
+                Answered(request, sampling, format, effort, warnings);
                 return response;
             }
             catch (ProviderHttpException ex) when (
-                adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, sampling, format))
+                adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, sampling, format, effort))
             {
                 // The request changed: it goes again.
             }
@@ -118,6 +120,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // In this order: what is known about a sampling parameter depends on whether the request reasons.
+        var effort = new ReasoningEffortNegotiation.Call(request);
         _reasoningEffort.Apply(request);
         var sampling = _samplingParameters.Begin(request);
         var format = _responseFormat.Begin(request);
@@ -133,14 +136,14 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
                     break;
                 }
                 catch (ProviderHttpException ex) when (
-                    adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, sampling, format))
+                    adaptations < MaxAdaptations && !cancellationToken.IsCancellationRequested && TryAdapt(request, ex, warnings, sampling, format, effort))
                 {
                     await chunks.DisposeAsync();
                     chunks = _client.PostStreamingAsync(request, headers, cancellationToken).GetAsyncEnumerator(cancellationToken);
                 }
             }
 
-            Answered(request, sampling, format, warnings);
+            Answered(request, sampling, format, effort, warnings);
             while (more)
             {
                 yield return chunks.Current;
@@ -156,13 +159,14 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
     // One 400 is answered by one negotiation: each returns true only when it changed the request. When the reasoning
     // negotiation moved the effort, what is known about sampling for the new shape is applied before the request goes again.
     // A 400 that names nothing is answered by the sampling negotiation first (when the request carries sampling values), then
-    // by the response format one.
+    // by moving the reasoning effort, then by the response format one.
     private bool TryAdapt(
         ChatCompletionRequest request,
         ProviderHttpException refusal,
         List<MessageWarning> warnings,
         SamplingParameterNegotiation.Call sampling,
-        ResponseFormatNegotiation.Call format)
+        ResponseFormatNegotiation.Call format,
+        ReasoningEffortNegotiation.Call effort)
     {
         if (_reasoningEffort.TryAdapt(request, refusal, warnings))
         {
@@ -171,17 +175,31 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
             return true;
         }
 
-        return SamplingParameterNegotiation.TryAdapt(request, refusal, sampling)
-            || ResponseFormatNegotiation.TryAdapt(request, refusal, format, sampling);
+        if (SamplingParameterNegotiation.TryAdapt(request, refusal, sampling))
+        {
+            return true;
+        }
+
+        if (ReasoningEffortNegotiation.TryAdaptUnnamed(request, refusal, effort, sampling))
+        {
+            // The effort moved: what is known about sampling and the format for the new shape is applied before it goes again.
+            _samplingParameters.Reapply(request, sampling);
+            _responseFormat.Reapply(request, format);
+            return true;
+        }
+
+        return ResponseFormatNegotiation.TryAdapt(request, refusal, format, sampling, effort);
     }
 
     private void Answered(
         ChatCompletionRequest request,
         SamplingParameterNegotiation.Call sampling,
         ResponseFormatNegotiation.Call format,
+        ReasoningEffortNegotiation.Call effort,
         List<MessageWarning> warnings)
     {
         _samplingParameters.Answered(request.Model, sampling, warnings);
+        _reasoningEffort.Answered(effort, warnings);
         _responseFormat.Answered(request.Model, format, warnings);
     }
 

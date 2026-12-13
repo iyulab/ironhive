@@ -21,6 +21,16 @@ namespace IronHive.Providers.OpenAI.Compatible.ChatCompletion;
 /// nothing readable is not answered: with no value to move to, the 400 surfaces.</item>
 /// </list>
 /// What the server asked for is remembered for this endpoint (one generator) and model, so only the first call pays the retry.
+/// <para>
+/// A 400 that names nothing (a gateway that does not pass the vendor's message on: «The upstream rejected the request») is
+/// answered once per call by moving the value to its neighbour among <c>low</c>, <c>medium</c> and <c>high</c> - the values every
+/// server that takes <c>reasoning_effort</c> takes - nearest first, the lower one on a tie (<c>minimal</c> and <c>medium</c> go to
+/// <c>low</c>, <c>low</c> to <c>medium</c>, <c>high</c> to <c>medium</c>, <c>xhigh</c> to <c>high</c>). It comes after the sampling
+/// values and before the response format: moving the effort keeps more of the caller's request than leaving the format out.
+/// A request that asks for <c>none</c> is not moved (it would turn reasoning on), and the value is never moved to <c>none</c>;
+/// nor is a value that is no longer the caller's (one learned for the model, or picked from a list the server named).
+/// Only when the moved request is answered - and no later change was needed - is the move remembered for that model and value.
+/// </para>
 /// </summary>
 internal sealed class ReasoningEffortNegotiation
 {
@@ -58,6 +68,44 @@ internal sealed class ReasoningEffortNegotiation
 
     // model + asked value -> the value the server takes instead.
     private readonly ConcurrentDictionary<string, ChatReasoningEffort> _values = new(StringComparer.Ordinal);
+
+    // Where a 400 that names nothing moves a value: the nearest of these, the lower one on a tie.
+    private static readonly ChatReasoningEffort[] CoreValues = [ChatReasoningEffort.Low, ChatReasoningEffort.Medium, ChatReasoningEffort.High];
+
+    /// <summary>What one call moved for a 400 that named nothing - kept only when the call is answered.</summary>
+    public sealed class Call
+    {
+        /// <summary>
+        /// Starts a call for <paramref name="request"/> as the caller built it - before <see cref="Apply"/> puts in what is
+        /// known for the model.
+        /// </summary>
+        public Call(ChatCompletionRequest request) => CallerValue = request.ReasoningEffort;
+
+        // The caller's value. Only it is moved for a 400 that names nothing: a value that came from what was learned, or from a
+        // list the server named in this call, is already one the server takes, and moving it would only meet a refusal.
+        internal ChatReasoningEffort? CallerValue { get; }
+
+        internal string? Key { get; set; }
+
+        internal ChatReasoningEffort Asked { get; set; }
+
+        internal ChatReasoningEffort Moved { get; set; }
+
+        // A later change was needed after the move: the move was not the cure and is no lesson.
+        internal bool Forgotten { get; set; }
+
+        /// <summary>
+        /// The request still failed with a 400 that names nothing after the effort was moved, and another part of it was left
+        /// out next: the move stays in this call (and its warning), but it is not remembered.
+        /// </summary>
+        internal void ForgetUnnamedLesson()
+        {
+            if (Key is not null)
+            {
+                Forgotten = true;
+            }
+        }
+    }
 
     [Flags]
     private enum Lessons
@@ -129,6 +177,59 @@ internal sealed class ReasoningEffortNegotiation
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// When <paramref name="failure"/> is a 400 that names nothing and the request asks for an effort above <c>none</c>: moves the
+    /// effort to its neighbour (see the class remarks), once per call, and notes it in <paramref name="call"/>; the sampling
+    /// values left out for the same 400 were not the cure, so their lesson is forgotten. False for anything else.
+    /// </summary>
+    public static bool TryAdaptUnnamed(
+        ChatCompletionRequest request, Exception failure, Call call, SamplingParameterNegotiation.Call sampling)
+    {
+        if (call.Key is not null
+            || request.ReasoningEffort is not { } asked
+            || asked == ChatReasoningEffort.None
+            || asked != call.CallerValue
+            || failure is not ProviderHttpException { StatusCode: HttpStatusCode.BadRequest } refusal
+            || !BadRequestText.NamesNothing(refusal, BadRequestText.Read(refusal)))
+        {
+            return false;
+        }
+
+        var moved = CoreValues.Where(value => value != asked)
+            .OrderBy(value => Math.Abs((int)value - (int)asked)).ThenBy(value => (int)value).First();
+        call.Key = ValueKey(request, asked);
+        call.Asked = asked;
+        call.Moved = moved;
+        sampling.ForgetUnnamedLesson();
+        request.ReasoningEffort = moved;
+        return true;
+    }
+
+    /// <summary>
+    /// The call was answered: a move made for a 400 that named nothing is remembered when it was the last change, and the call
+    /// says so in <paramref name="warnings"/> - every call that carried such a move, the first one that taught it included.
+    /// </summary>
+    public void Answered(Call call, List<MessageWarning> warnings)
+    {
+        if (call.Key is not { } key)
+        {
+            return;
+        }
+
+        if (call.Forgotten)
+        {
+            warnings.Add(MessageWarning.ReasoningEffortAdapted(
+                $"The server refused this call without saying why; it was sent again with reasoning_effort {Wire(call.Moved)} instead of {Wire(call.Asked)}, among other changes. The move is not remembered: the next call asks for {Wire(call.Asked)} again."));
+            return;
+        }
+
+        if (_values.TryAdd(key, call.Moved))
+        {
+            warnings.Add(MessageWarning.ReasoningEffortAdapted(
+                $"The server refused reasoning_effort {Wire(call.Asked)} for this model without saying why; this call was sent again with {Wire(call.Moved)} and was answered, and so will calls to this model that ask for {Wire(call.Asked)}."));
+        }
     }
 
     // The value refusal: the server names the values it takes. Moves the request to the nearest of them; false when the request

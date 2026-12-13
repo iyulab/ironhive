@@ -15,9 +15,10 @@ namespace IronHive.Providers.OpenAI.Compatible.ChatCompletion;
 /// <item>A 400 that refuses the field for the model («'response_format' is not supported with this model», «Unsupported
 /// parameter: 'response_format'») is answered by leaving the format out.</item>
 /// <item>A 400 that names nothing is answered once per call by leaving the format out - after the sampling values, which
-/// <see cref="SamplingParameterNegotiation"/> leaves out first. When the call is then answered, only the format is
-/// remembered: the 400 outlived the request without sampling values, so their refusal is forgotten
-/// (<see cref="SamplingParameterNegotiation.Call.ForgetUnnamedLesson"/>) and the next call finds out on its own.</item>
+/// <see cref="SamplingParameterNegotiation"/> leaves out first, and after the reasoning effort, which
+/// <see cref="ReasoningEffortNegotiation"/> moves next. When the call is then answered, only the format is remembered: the 400
+/// outlived those changes, so their lessons are forgotten (<see cref="SamplingParameterNegotiation.Call.ForgetUnnamedLesson"/>,
+/// <see cref="ReasoningEffortNegotiation.Call.ForgetUnnamedLesson"/>) and the next call finds out on its own.</item>
 /// </list>
 /// A refusal is remembered for this endpoint (one generator), model, whether the request reasons and the format's kind
 /// (<c>json_object</c>, <c>json_schema</c> - a server may take one and not the other), and only once a request without the
@@ -60,7 +61,11 @@ internal sealed class ResponseFormatNegotiation
     /// False for anything else: the caller rethrows. Nothing is remembered yet: <see cref="Answered"/> does that.
     /// </summary>
     public static bool TryAdapt(
-        ChatCompletionRequest request, Exception failure, Call call, SamplingParameterNegotiation.Call sampling)
+        ChatCompletionRequest request,
+        Exception failure,
+        Call call,
+        SamplingParameterNegotiation.Call sampling,
+        ReasoningEffortNegotiation.Call effort)
     {
         if (request.ResponseFormat is null
             || failure is not ProviderHttpException { StatusCode: HttpStatusCode.BadRequest } refusal)
@@ -76,9 +81,10 @@ internal sealed class ResponseFormatNegotiation
                 return false;
             }
 
-            // The sampling values were left out for the same unnamed 400 and it came back: they were not the cause.
+            // The sampling values were left out and the effort moved for the same unnamed 400 and it came back: they were not the cause.
             call.ResentWithoutFormat = true;
             sampling.ForgetUnnamedLesson();
+            effort.ForgetUnnamedLesson();
         }
 
         call.Learned = Key(request);
