@@ -3,7 +3,7 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
-## [Unreleased]
+## 0.85.0 — 2026-12-13
 
 ### Changed
 - **Breaking by observation: the Chat Completions adapter moves a `reasoning_effort` value refused with a 400 that names nothing, instead of failing the call.** Behind a gateway that does not pass the vendor's message on (`{"message":"The upstream rejected the request (HTTP 400)."}`), a value the model does not take (for example `medium` on a model that takes `low`, `high` and `none`) failed every call. Such a 400 is now answered once per call by moving the value to its neighbour among `low`, `medium` and `high` - nearest first, the lower one on a tie (`minimal` and `medium` go to `low`, `low` and `high` to `medium`, `xhigh` to `high`); it comes after the sampling values are left out and before the response format is. A request for `none` is not moved, and no value is moved to `none`; nor is a value that is no longer the caller's (one learned for the model, or picked from a list the server named). When the moved request is answered and nothing else had to change, the move is remembered for that endpoint, model and value, and the response carries `reasoning_effort_adapted`. A 400 that names something (`reasoning_effort`, a quoted name, a JSON `param`) is not answered this way.
