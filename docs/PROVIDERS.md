@@ -729,7 +729,7 @@ IChatClient client = ProviderClientFactory.Create(declaration, "llama-3.3");
   Gemini 는 벤더 SDK 가 `x-goog-api-key` 를 항상 쓰므로 그 헤더에도 키가 함께 나간다.
 - 와이어가 실을 수 없는 조합(Anthropic 의 `x-api-key` · Bearer 가 아닌 `Authorization`, Gemini 의 `Authorization`)은 조용히 떨어지지 않고 provider 이름을 단 `ArgumentException` 이다.
 - `Settings`(`ServerSettings`): 호스트가 코드에서 서버마다 따로 고르던 동작을 선언에 둔다 — `ConnectTimeout` · `Timeout` · `StreamIdleTimeout`(모든 와이어), `MaxRetries`(Responses · Anthropic 만 —
-  Chat Completions 어댑터는 요청을 한 번만 보내고 Gemini 어댑터에는 이 설정이 없다), `InstructionsPlacement` · `TokenLimitParameter` · `CarryImageToolResultsAsUserMessage`(Chat Completions 만).
+  Chat Completions 어댑터는 요청을 한 번만 보내고 Gemini 어댑터에는 이 설정이 없다), `InstructionsPlacement` · `TokenLimitParameter` · `CarryImageToolResultsAsUserMessage` · `StripNullFromSchemaTypeLists`(Chat Completions 만).
   비운 항목(`null`)은 어댑터 기본값이므로 `Settings` 가 없는 기존 선언은 그대로다. `Models[id].Settings` 는 항목 단위로 provider 의 값을 덮어쓴다(채팅 템플릿·추론 속도는 모델마다 다르다).
   와이어가 실을 수 없는 항목과 0 이하의 시간·음수 재시도는 조용히 버려지지 않고 provider 이름과 항목 경로(`Settings.X` · `Models['id'].Settings.X`)를 단 `ArgumentException` 이다. 열거형은 이름으로, 시간은 `hh:mm:ss` 로 직렬화된다.
 - 저장소·UI·같은 id 의 선언이 여럿일 때 무엇이 이기는가는 호스트의 몫이다.

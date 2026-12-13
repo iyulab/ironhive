@@ -124,6 +124,7 @@ public static class ProviderClientFactory
         if (settings.InstructionsPlacement is { } instructions) config.InstructionsPlacement = instructions;
         if (settings.TokenLimitParameter is { } tokenLimit) config.TokenLimitParameter = tokenLimit;
         if (settings.CarryImageToolResultsAsUserMessage is { } carry) config.CarryImageToolResultsAsUserMessage = carry;
+        if (settings.StripNullFromSchemaTypeLists is { } strip) config.StripNullFromSchemaTypeLists = strip;
         return new OpenAICompatibleMessageGenerator(config);
     }
 
@@ -252,6 +253,7 @@ public static class ProviderClientFactory
         var placement = Pick(s => s.InstructionsPlacement, nameof(ServerSettings.InstructionsPlacement), out var placementPath);
         var tokens = Pick(s => s.TokenLimitParameter, nameof(ServerSettings.TokenLimitParameter), out var tokensPath);
         var carry = Pick(s => s.CarryImageToolResultsAsUserMessage, nameof(ServerSettings.CarryImageToolResultsAsUserMessage), out var carryPath);
+        var strip = Pick(s => s.StripNullFromSchemaTypeLists, nameof(ServerSettings.StripNullFromSchemaTypeLists), out var stripPath);
 
         void Positive(TimeSpan? value, string path)
         {
@@ -280,13 +282,15 @@ public static class ProviderClientFactory
         OnlyOn(placementPath, placement is not null, chatCompletions, nameof(WireFormat.OpenAIChatCompletions));
         OnlyOn(tokensPath, tokens is not null, chatCompletions, nameof(WireFormat.OpenAIChatCompletions));
         OnlyOn(carryPath, carry is not null, chatCompletions, nameof(WireFormat.OpenAIChatCompletions));
+        OnlyOn(stripPath, strip is not null, chatCompletions, nameof(WireFormat.OpenAIChatCompletions));
 
-        return new ResolvedSettings(connect, timeout, idle, retries, placement, tokens, carry);
+        return new ResolvedSettings(connect, timeout, idle, retries, placement, tokens, carry, strip);
     }
 
     private sealed record ResolvedSettings(
         TimeSpan? ConnectTimeout, TimeSpan? Timeout, TimeSpan? StreamIdleTimeout, int? MaxRetries,
-        InstructionsPlacement? InstructionsPlacement, TokenLimitParameter? TokenLimitParameter, bool? CarryImageToolResultsAsUserMessage);
+        InstructionsPlacement? InstructionsPlacement, TokenLimitParameter? TokenLimitParameter, bool? CarryImageToolResultsAsUserMessage,
+        bool? StripNullFromSchemaTypeLists);
 
     private static Dictionary<string, string> WithKeyHeader(Dictionary<string, string>? headers, CredentialPlacement placement, string key, string who)
     {

@@ -86,6 +86,16 @@ public class GpuStackConfig
     /// <inheritdoc cref="OpenAICompatibleConfig.CarryImageToolResultsAsUserMessage"/>
     public bool CarryImageToolResultsAsUserMessage { get; set; }
 
+    // TODO(upstream: https://github.com/gpustack/gpustack/issues/6598): default to false when GPUStack's streaming
+    // tool-call parser accepts a JSON Schema type list.
+    /// <summary>
+    /// Whether tool parameter schemas go out with <c>"null"</c> removed from every <c>type</c> list (see
+    /// <see cref="OpenAICompatibleConfig.StripNullFromSchemaTypeLists"/>). On by default here: GPUStack's streaming tool-call
+    /// parser ends the stream when the model fills a parameter typed <c>["string", "null"]</c>. Turn it off for a GPUStack
+    /// version that takes type lists.
+    /// </summary>
+    public bool StripNullFromSchemaTypeLists { get; set; } = true;
+
     /// <inheritdoc cref="OpenAICompatibleConfig.InstructionsPlacement"/>
     public InstructionsPlacement InstructionsPlacement { get; set; }
 
@@ -172,7 +182,7 @@ public class GpuStackConfig
         TokenLimitParameter = TokenLimitParameter,
         CarryImageToolResultsAsUserMessage = CarryImageToolResultsAsUserMessage,
         InstructionsPlacement = InstructionsPlacement,
-        StripNullFromSchemaTypeLists = true,
+        StripNullFromSchemaTypeLists = StripNullFromSchemaTypeLists,
         Headers = Headers,
         ApiKeyPlacement = ApiKeyPlacement,
         MaxRetries = MaxRetries,

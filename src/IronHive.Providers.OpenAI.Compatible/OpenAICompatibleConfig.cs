@@ -131,14 +131,17 @@ public class OpenAICompatibleConfig
     /// </remarks>
     public InstructionsPlacement InstructionsPlacement { get; set; }
 
-    // TODO(upstream: https://github.com/gpustack/gpustack/issues/6598): remove when GPUStack's streaming tool-call parser
-    // accepts a JSON Schema type list. Until then a
-    // streamed tool call that fills a parameter typed ["string", "null"] ends the stream with a server error.
+    // TODO(upstream: https://github.com/gpustack/gpustack/issues/6598): GpuStackConfig stops turning this on when GPUStack's
+    // streaming tool-call parser accepts a JSON Schema type list.
     /// <summary>
-    /// Whether tool parameter schemas go out with <c>"null"</c> removed from every <c>type</c> list (a one-type list
-    /// becomes that type). Set by <see cref="GpuStack.GpuStackConfig.ToOpenAICompatible"/>.
+    /// Whether tool parameter schemas go out with <c>"null"</c> removed from every <c>type</c> list, at every depth (a list left
+    /// with one type becomes that type). Off by default: a type list is valid JSON Schema and what a .NET optional nullable
+    /// parameter exports (<c>int?</c> becomes <c>["integer", "null"]</c>). Turn it on for a server whose tool-call parser looks
+    /// a type up as a single name - some Python parsers end the stream with <c>unhashable type: 'list'</c> the first time the
+    /// model fills such a parameter. The tool's own schema is not changed. <see cref="GpuStack.GpuStackConfig.ToOpenAICompatible"/>
+    /// turns it on.
     /// </summary>
-    internal bool StripNullFromSchemaTypeLists { get; init; }
+    public bool StripNullFromSchemaTypeLists { get; set; }
 
     /// <summary>
     /// True when a base URL is resolvable, i.e. the endpoint can be contacted. A key-optional LAN

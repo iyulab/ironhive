@@ -184,6 +184,12 @@ public class ChatService(IHiveService hive)
 > var config = new OpenAICompatibleConfig { BaseUrl = "http://127.0.0.1:8080", CarryImageToolResultsAsUserMessage = true };
 > ```
 
+> **스키마 타입 목록 펴기 `StripNullFromSchemaTypeLists` (0.85.0~)** — .NET 의 선택적 nullable 매개변수(`int? offset = null`)는
+> 도구 스키마에 `"type": ["integer", "null"]` 로 나간다. 유효한 JSON Schema 지만, 타입을 이름 하나로 찾는 도구 호출 파서(일부 Python
+> 서버)는 모델이 그 매개변수를 채우는 순간 `unhashable type: 'list'` 로 스트림을 끝낸다. 켜면 모든 깊이의 타입 목록에서 `"null"` 을
+> 빼고(하나 남으면 그 타입으로) 보낸다 — 도구 자신의 스키마는 그대로. 기본은 꺼짐, `GpuStackConfig` 는 기본으로 켠다(끌 수 있다). 선언은
+> `ServerSettings.StripNullFromSchemaTypeLists`.
+
 > **요청별 지시 `MessageGenerationRequest.Instructions` (0.70.0~)** — `ChatOptions.Instructions`(M.E.AI)가 여기로 온다. 요청마다
 > 달라질 수 있는 텍스트라 provider 는 시스템 프롬프트와 도구 정의 **뒤**에 둔다 — 지시만 바뀐 요청도 접두부 캐시가 프롬프트와
 > 도구를 다시 쓴다. Chat Completions(OpenAI 호환)는 기본으로 system 메시지 끝에 붙이고(모든 chat template 이 받는다),

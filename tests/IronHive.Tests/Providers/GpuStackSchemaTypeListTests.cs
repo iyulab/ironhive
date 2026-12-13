@@ -83,6 +83,19 @@ public class GpuStackSchemaTypeListTests
     {
         new GpuStackConfig { BaseUrl = "http://localhost:1", ApiKey = "k" }.ToOpenAICompatible().StripNullFromSchemaTypeLists.Should().BeTrue();
         new OpenAICompatibleConfig { BaseUrl = "http://localhost:1" }.StripNullFromSchemaTypeLists.Should().BeFalse();
+        new GpuStackConfig { BaseUrl = "http://localhost:1", ApiKey = "k", StripNullFromSchemaTypeLists = false }
+            .ToOpenAICompatible().StripNullFromSchemaTypeLists.Should().BeFalse("a GPUStack version that takes type lists can turn it off");
+    }
+
+    [Fact]
+    public void ThePlainCompatibleConfig_CanTurnItOn_ForAnotherServerWithTheSameParser()
+    {
+        using var generator = new OpenAICompatibleMessageGenerator(new OpenAICompatibleConfig { BaseUrl = "http://localhost:1", StripNullFromSchemaTypeLists = true });
+
+        typeof(OpenAICompatibleMessageGenerator)
+            .GetField("_inner", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(generator).Should().BeOfType<ChatCompletionMessageGenerator>()
+            .Which.StripNullFromSchemaTypeLists.Should().BeTrue();
     }
 
     private sealed class SchemaTool(object parameters) : ITool

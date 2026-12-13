@@ -12,6 +12,7 @@ changes are expected and used freely for structural correctness.
 - **Built with the .NET 11 SDK; the packages still target `net10.0`.** The rewrites its analyzers asked for change no behaviour: `JsonElement.Parse` instead of `JsonDocument.Parse(...).RootElement` (the parsed document is no longer left undisposed), and `Count == 0` instead of `!Any()` on collections.
 
 ### Added
+- **`OpenAICompatibleConfig.StripNullFromSchemaTypeLists` (and `ServerSettings.StripNullFromSchemaTypeLists` on a declaration) sends tool schemas without `"null"` in their type lists.** An optional nullable .NET parameter exports `"type": ["integer", "null"]`; a server whose tool-call parser looks a type up as a single name ends the stream (`unhashable type: 'list'`) when the model fills such a parameter. On, `"null"` is taken out of every type list at every depth (a list left with one type becomes that type); the tool's own schema is unchanged. Off by default. `GpuStackConfig.StripNullFromSchemaTypeLists` is new too and defaults to `true` (what the GPUStack route always did), so a GPUStack version that takes type lists can turn it off.
 - **`MessageWarning.ResponseFormatNotApplied(model, format)`** and the code `MessageWarningCodes.ResponseFormatNotApplied` (`"response_format_not_applied"`): the request was sent without the caller's response format because the model does not accept it, so the reply is not held to that format. It is on every call that left the format out.
 
 ### Fixed

@@ -63,6 +63,26 @@ public sealed class ProviderDeclarationSettingsTests
     }
 
     [Fact]
+    public async Task StripNullFromSchemaTypeLists_ChangesTheToolSchemaOnTheWire()
+    {
+        var bodies = new List<JsonElement>();
+        await using var host = await CaptureAsync(bodies);
+        var tool = AIFunctionFactory.Create((string path, int? offset = null) => path, "read_file");
+        var options = new ChatOptions { Tools = [tool] };
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await ProviderClientFactory.Create(Chat(host.Origin), "m").GetResponseAsync("hi", options, cancellationToken);
+        await ProviderClientFactory.Create(Chat(host.Origin, new ServerSettings { StripNullFromSchemaTypeLists = true }), "m")
+            .GetResponseAsync("hi", options, cancellationToken);
+
+        static JsonElement OffsetType(JsonElement body) =>
+            body.GetProperty("tools")[0].GetProperty("function").GetProperty("parameters").GetProperty("properties").GetProperty("offset").GetProperty("type");
+
+        OffsetType(bodies[0]).ValueKind.Should().Be(JsonValueKind.Array, "by default the schema goes out as the tool declares it");
+        OffsetType(bodies[1]).GetString().Should().Be("integer");
+    }
+
+    [Fact]
     public async Task InstructionsPlacement_ChangesTheMessageLayout()
     {
         var bodies = new List<JsonElement>();
@@ -182,6 +202,7 @@ public sealed class ProviderDeclarationSettingsTests
     [InlineData(WireFormat.OpenAIResponses, "CarryImageToolResultsAsUserMessage", "Settings.CarryImageToolResultsAsUserMessage")]
     [InlineData(WireFormat.GoogleAI, "MaxRetries", "Settings.MaxRetries")]
     [InlineData(WireFormat.OpenAIChatCompletions, "MaxRetries", "Settings.MaxRetries")]
+    [InlineData(WireFormat.Anthropic, "StripNullFromSchemaTypeLists", "Settings.StripNullFromSchemaTypeLists")]
     public void ASettingTheWireHasNoHomeFor_IsRefusedByName(WireFormat wire, string setting, string expected)
     {
         var settings = setting switch
@@ -189,6 +210,7 @@ public sealed class ProviderDeclarationSettingsTests
             "InstructionsPlacement" => new ServerSettings { InstructionsPlacement = InstructionsPlacement.LeadingUserTurn },
             "TokenLimitParameter" => new ServerSettings { TokenLimitParameter = TokenLimitParameter.MaxTokens },
             "CarryImageToolResultsAsUserMessage" => new ServerSettings { CarryImageToolResultsAsUserMessage = true },
+            "StripNullFromSchemaTypeLists" => new ServerSettings { StripNullFromSchemaTypeLists = true },
             _ => new ServerSettings { MaxRetries = 2 },
         };
         var declaration = new ProviderDeclaration { Id = "srv", Wire = wire, BaseUrl = "http://127.0.0.1:1", ApiKey = "k", Settings = settings };

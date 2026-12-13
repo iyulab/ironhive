@@ -16,7 +16,7 @@ namespace IronHive.Providers.Declarations;
 /// <para>
 /// A setting the effective wire has no home for is refused with an <see cref="ArgumentException"/> naming the provider and the
 /// setting - the same rule as an unsendable key header - instead of being dropped without a word. Where each applies:
-/// the three timeouts, every wire; <see cref="MaxRetries"/>, Responses and Anthropic; the last three, Chat Completions only.
+/// the three timeouts, every wire; <see cref="MaxRetries"/>, Responses and Anthropic; the last four, Chat Completions only.
 /// </para>
 /// <para>Enums are serialised by name, like <see cref="WireFormat"/>; timeouts as <c>hh:mm:ss</c> text in JSON.</para>
 /// </remarks>
@@ -57,4 +57,11 @@ public sealed record ServerSettings
     /// text only and vLLM or llama.cpp refuse an image part there. Chat Completions only.
     /// </summary>
     public bool? CarryImageToolResultsAsUserMessage { get; init; }
+
+    /// <summary>
+    /// Whether tool parameter schemas go out with <c>"null"</c> removed from every <c>type</c> list - for a server whose tool-call
+    /// parser cannot read a type list (<c>["integer", "null"]</c>, what an optional nullable parameter exports) and ends the stream
+    /// when the model fills such a parameter. Chat Completions only.
+    /// </summary>
+    public bool? StripNullFromSchemaTypeLists { get; init; }
 }
