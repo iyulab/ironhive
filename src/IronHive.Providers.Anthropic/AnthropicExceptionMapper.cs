@@ -15,7 +15,8 @@ namespace IronHive.Providers.Anthropic;
 /// a rate limit -> <see cref="RateLimitException"/>, any other error inside a stream (<c>overloaded_error</c>,
 /// <c>api_error</c>) -> <see cref="ProviderResponseException"/>, any other HTTP error (an invalid key, an unknown model, a
 /// server error) -> <see cref="ProviderHttpException"/>, and a request that
-/// was cut short by the SDK's own network timeout -> <see cref="TimeoutException"/>. Each exception's message is the
+/// was cut short by the SDK's own network timeout -> <see cref="TimeoutException"/>, and a response the connection ended
+/// early -> the runtime's own <see cref="HttpIOException"/>. Each exception's message is the
 /// error body's <c>error.message</c> (the body itself only when it has none) and the body is its <c>ResponseBody</c>.
 /// </summary>
 internal static partial class AnthropicExceptionMapper
@@ -26,12 +27,24 @@ internal static partial class AnthropicExceptionMapper
     /// structurally on the SDK's <c>ErrorType</c> (<see cref="AnthropicApiException"/> over HTTP,
     /// <see cref="AnthropicSseException"/> inside a stream) — not a base-type catch-all — and reads the
     /// message from the error body (<c>ResponseBody</c>, or the event data the SSE exception carries),
-    /// not <c>.Message</c>, which the SDK prefixes with <c>"Status Code: {code}"</c>.
+    /// not <c>.Message</c>, a sentence the SDK composes from the status, the request id and the path.
     /// </summary>
     public static Exception? Map(Exception exception, CancellationToken cancellationToken = default)
     {
         if (IsTimeout(exception, cancellationToken, out var timeout))
             return timeout;
+
+        // A connection that ended inside a response body. The SDK (13.16+) wraps the runtime's exception twice; every other
+        // provider surfaces it as it is, and a caller's retry rule reads that type. The middle HttpRequestException is the
+        // SDK's and names no error; one that failed before the response started names its own (ResponseEnded,
+        // ConnectionError, ...) and keeps the SDK's exception, as before.
+        if (exception is AnthropicIOException
+            {
+                InnerException: HttpRequestException { HttpRequestError: HttpRequestError.Unknown, InnerException: HttpIOException cut }
+            })
+        {
+            return cut;
+        }
 
         if (IsContextOverflow(exception, out var overflow))
             return overflow;
@@ -47,7 +60,7 @@ internal static partial class AnthropicExceptionMapper
         if (exception is AnthropicSseException sse)
             return StreamError(sse);
 
-        // Any other HTTP error: the status and the provider's sentence, not the SDK's «Status Code: …» line over the raw body.
+        // Any other HTTP error: the status and the provider's sentence, not the sentence the SDK composes around it.
         if (exception is AnthropicApiException apiEx && ReadError(apiEx) is var (_, body, message, _))
         {
             return new ProviderHttpException(message, apiEx.StatusCode, apiEx)
@@ -63,7 +76,7 @@ internal static partial class AnthropicExceptionMapper
     /// <summary>
     /// The error body, type and sentence of an Anthropic error, wherever it arrived: an HTTP error
     /// (<see cref="AnthropicApiException"/>, body in <c>ResponseBody</c>) or an <c>event: error</c> inside a stream that had
-    /// already started (<see cref="AnthropicSseException"/>, body inside its message and no status). The sentence is the
+    /// already started (<see cref="AnthropicSseException"/>, body in <c>Body</c> and no status). The sentence is the
     /// body's <c>error.message</c>, or the body when it has none (a gateway that answers in plain text). Null for anything else.
     /// </summary>
     private static (ErrorType? Type, string Body, string Message, System.Net.HttpStatusCode? Status)? ReadError(Exception exception)
@@ -80,16 +93,9 @@ internal static partial class AnthropicExceptionMapper
         return (type, body, ErrorField(body, "message") is { Length: > 0 } sentence ? sentence : body, status);
     }
 
-    private const string SsePrefix = "SSE error returned from server: '";
-
-    // The SDK writes the event's data into the message as «SSE error returned from server: '<json>'».
+    // The event's data as the vendor sent it. The exception's own message is a sentence the SDK composes, not the body.
     private static string SseBody(AnthropicSseException sse)
-    {
-        var message = sse.Message;
-        return message.StartsWith(SsePrefix, StringComparison.Ordinal) && message.EndsWith('\'')
-            ? message[SsePrefix.Length..^1]
-            : message;
-    }
+        => sse.Body.ValueKind == JsonValueKind.Undefined ? sse.Message : sse.Body.GetRawText();
 
     private static ProviderResponseException StreamError(AnthropicSseException sse)
     {

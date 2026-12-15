@@ -45,6 +45,9 @@ internal static class AnthropicClientFactory
         // Always set: left unset, the SDK applies its own 10-minute default, which contradicts AnthropicConfig.Timeout's
         // documented default of no limit.
         options.Timeout = config.Timeout;
+        // Always off: left unset, the SDK ends a stream after 5 silent minutes, while AnthropicConfig.StreamIdleTimeout says
+        // there is no limit by default. The generator applies the configured budget itself (ProviderStreams.WithIdleTimeout).
+        options.StreamIdleTimeout = System.Threading.Timeout.InfiniteTimeSpan;
 
         if (config.ApiKeyResolver != null && config.HttpClient != null)
             throw ResolvedCredentialHandler.ConflictsWithCustomHttpClient(nameof(AnthropicConfig), nameof(AnthropicConfig.HttpClient));

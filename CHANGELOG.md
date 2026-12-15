@@ -3,6 +3,14 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## [Unreleased]
+
+### Changed
+- **Breaking by observation: an Anthropic request whose response body is cut off is sent again.** The vendor SDK now retries it up to `AnthropicConfig.MaxRetries`, as it does a request that never connected; until now it failed at once. A stream is not sent again. Migration: set `MaxRetries = 0` to keep one attempt.
+
+### Dependencies
+- `Anthropic` 13.15.0 -> 13.21.0, which needs `System.Text.Json` 10.0.16 or later: an application that pins a lower version gets NU1605. Two things the new SDK changes are kept as they were: a stream has no idle limit unless `AnthropicConfig.StreamIdleTimeout` sets one (the SDK would end it after 5 silent minutes), and a stream the connection ends early still surfaces as `HttpIOException` (the SDK wraps it in its own exception).
+
 ## 0.85.0 — 2026-12-13
 
 ### Changed
