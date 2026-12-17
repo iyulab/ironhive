@@ -99,7 +99,7 @@ public partial class HandoffOrchestrator : OrchestratorBase
                     ? PrependHandoffInstructions(conversationHistory, handoffText)
                     : conversationHistory;
 
-                var step = await ExecuteAgentAsync(currentAgent, agentMessages, cts.Token)
+                var step = await ExecuteAgentAsync(currentAgent, agentMessages, steps, cts.Token)
                     .ConfigureAwait(false);
                 steps.Add(step);
 

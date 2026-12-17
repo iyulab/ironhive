@@ -6,10 +6,12 @@ changes are expected and used freely for structural correctness.
 ## [Unreleased]
 
 ### Changed
+- **Breaking by observation: in an orchestration, the next agent reads another agent's output as a user message and answers it; it no longer goes on writing that output.** Sequential, handoff, group chat and graph orchestrators passed the previous answer on as an assistant message, so the model continued it and the new answer was added to the same message: `FinalOutput` held every answer, and an earlier step's `Response.Message` changed after it ran. Now each step keeps its own answer, `FinalOutput` is the last agent's alone, and what is handed over is what the agent said (text, images, audio - not its thinking or tool calls). An agent's own earlier turn in a group chat or handoff stays an assistant message unless it is the last one; the orchestrator's history and checkpoints still hold assistant messages. `AgentStepResult.Input` shows what the agent was sent. Migration: code that read the whole chain from `FinalOutput` reads `Steps` instead.
 - **Breaking by observation: an Anthropic request whose response body is cut off is sent again.** The vendor SDK now retries it up to `AnthropicConfig.MaxRetries`, as it does a request that never connected; until now it failed at once. A stream is not sent again. Migration: set `MaxRetries = 0` to keep one attempt.
 
 ### Fixed
 - **`MessageResponse.Warnings` reaches the caller of an agent, `IMessageService` and an orchestrator.** A setting the model did not take (a sampling value, a reasoning effort, a response format) was announced by the provider and dropped on the way: `MessageService` built its response without the warnings, on both paths. It now carries every distinct warning of all the calls of its tool loop; an orchestrator's step keeps them in both modes, an orchestrator used as an agent returns those of all its steps, and `TruncatingResultDistiller` keeps them (and the suggestions, extra body, log probabilities and items it also dropped).
+- **A sequential orchestration with `AccumulateHistory` resumed from a checkpoint with the whole history.** The checkpoint kept only the first input, so after a resume the next agent saw none of the earlier answers.
 - **The README's first example compiles as pasted** into a new console project: it names all the namespaces it uses.
 
 ### Dependencies

@@ -174,13 +174,27 @@ public abstract class OrchestratorBase : IAgentOrchestrator
     /// <summary>
     /// 에이전트 실행 및 결과 캡처 (OpenTelemetry 추적 포함)
     /// </summary>
-    protected async Task<AgentStepResult> ExecuteAgentAsync(
+    protected Task<AgentStepResult> ExecuteAgentAsync(
         IAgent agent,
         IEnumerable<Message> messages,
         CancellationToken cancellationToken)
+        => ExecuteAgentAsync(agent, messages, earlierSteps: null, cancellationToken);
+
+    /// <param name="agent">The agent to run.</param>
+    /// <param name="messages">Its input, before the context scope.</param>
+    /// <param name="earlierSteps">
+    /// The steps whose outputs the orchestrator put into <paramref name="messages"/>, in that order; null when the
+    /// messages are the caller's own. See <see cref="StepOutputs.AsInputFor"/>.
+    /// </param>
+    /// <param name="cancellationToken">The orchestration's token.</param>
+    private protected async Task<AgentStepResult> ExecuteAgentAsync(
+        IAgent agent,
+        IEnumerable<Message> messages,
+        IReadOnlyList<AgentStepResult>? earlierSteps,
+        CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
-        var inputMessages = ScopeInput(agent, messages);
+        var inputMessages = StepOutputs.AsInputFor(agent.Name, ScopeInput(agent, messages), earlierSteps);
 
         using var activity = HiveTelemetry.StartAgentActivity(agent.Name, agent.Description);
 
@@ -245,7 +259,7 @@ public abstract class OrchestratorBase : IAgentOrchestrator
     }
 
     /// <summary>
-    /// 에이전트를 스트리밍으로 실행하고 <see cref="ExecuteAgentAsync"/>와 같은 규칙으로 단계 결과를 만듭니다 —
+    /// 에이전트를 스트리밍으로 실행하고 <see cref="ExecuteAgentAsync(IAgent, IEnumerable{Message}, CancellationToken)"/>와 같은 규칙으로 단계 결과를 만듭니다 —
     /// 컨텍스트 스코프, 결과 증류, 오류 문구, 타임아웃 구분까지. 받은 청크는 <paramref name="onChunk"/>로 넘깁니다.
     /// </summary>
     /// <remarks>
@@ -257,11 +271,12 @@ public abstract class OrchestratorBase : IAgentOrchestrator
     private protected async Task<AgentStepResult> ExecuteAgentStreamingStepAsync(
         IAgent agent,
         IEnumerable<Message> messages,
+        IReadOnlyList<AgentStepResult>? earlierSteps,
         Func<StreamingMessageResponse, ValueTask> onChunk,
         CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
-        var inputMessages = ScopeInput(agent, messages);
+        var inputMessages = StepOutputs.AsInputFor(agent.Name, ScopeInput(agent, messages), earlierSteps);
         var text = new StringBuilder();
         StreamingMessageDoneResponse? done = null;
 
@@ -293,9 +308,15 @@ public abstract class OrchestratorBase : IAgentOrchestrator
                     Role = MessageRole.Assistant,
                     Content = [new TextMessageContent { Value = text.ToString() }]
                 },
+                Suggestions = done?.Suggestions,
                 TokenUsage = done?.TokenUsage,
+                ExtraBody = done?.ExtraBody,
+                LogProbabilities = done?.LogProbabilities,
                 Model = done?.Model ?? string.Empty,
-                Timestamp = done?.Timestamp ?? DateTime.UtcNow
+                Duration = done?.Duration,
+                Timestamp = done?.Timestamp ?? DateTime.UtcNow,
+                Items = done?.Items ?? new MessageContextItems(),
+                Warnings = done?.Warnings
             };
 
             return await CompleteStepAsync(agent, inputMessages, response, stopwatch.Elapsed, cancellationToken)

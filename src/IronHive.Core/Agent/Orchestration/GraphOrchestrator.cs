@@ -95,7 +95,7 @@ public class GraphOrchestrator : OrchestratorBase
 
                 // 같은 레벨의 노드는 서로 독립이므로 병렬 실행
                 var levelResults = await Task.WhenAll(plan.Nodes.Select(async n =>
-                        (n.NodeId, Result: await ExecuteAgentAsync(_nodes[n.NodeId].Agent, n.Input, cts.Token).ConfigureAwait(false))))
+                        (n.NodeId, Result: await ExecuteAgentAsync(_nodes[n.NodeId].Agent, n.Input.Messages, n.Input.Sources, cts.Token).ConfigureAwait(false))))
                     .ConfigureAwait(false);
 
                 if (RecordLevel(levelResults, steps, nodeResults) is { } failure)
@@ -224,7 +224,8 @@ public class GraphOrchestrator : OrchestratorBase
 
                         var step = await ExecuteAgentStreamingStepAsync(
                             agent,
-                            nodeInput,
+                            nodeInput.Messages,
+                            nodeInput.Sources,
                             chunk => writer.WriteAsync(new OrchestrationStreamEvent
                             {
                                 EventType = OrchestrationEventType.MessageDelta,
@@ -345,7 +346,7 @@ public class GraphOrchestrator : OrchestratorBase
         CancellationToken cancellationToken,
         Func<OrchestrationStreamEvent, ValueTask>? emit = null)
     {
-        var nodes = new List<(string NodeId, IEnumerable<Message> Input)>();
+        var nodes = new List<(string NodeId, NodeInput Input)>();
 
         foreach (var nodeId in level)
         {
@@ -370,7 +371,7 @@ public class GraphOrchestrator : OrchestratorBase
     /// 노드의 입력 — 인입 엣지가 없으면 오케스트레이션 입력, 있으면 소스 노드들의 출력.
     /// 소스가 아직 실행되지 않았거나 엣지 조건이 거짓이면 null(실행하지 않음).
     /// </summary>
-    private List<Message>? ResolveNodeInput(
+    private NodeInput? ResolveNodeInput(
         string nodeId,
         Dictionary<string, AgentStepResult> nodeResults,
         List<Message> inputMessages)
@@ -378,10 +379,11 @@ public class GraphOrchestrator : OrchestratorBase
         var incomingEdges = _edges.Where(e => e.TargetId == nodeId).ToList();
         if (incomingEdges.Count == 0)
         {
-            return inputMessages;
+            return new NodeInput(inputMessages, Sources: null);
         }
 
         var collectedMessages = new List<Message>();
+        var sources = new List<AgentStepResult>();
         foreach (var edge in incomingEdges)
         {
             if (!nodeResults.TryGetValue(edge.SourceId, out var sourceResult))
@@ -398,10 +400,13 @@ public class GraphOrchestrator : OrchestratorBase
             if (sourceMessage != null)
             {
                 collectedMessages.Add(sourceMessage);
+                sources.Add(sourceResult);
             }
         }
 
-        return collectedMessages.Count > 0 ? collectedMessages : inputMessages;
+        return collectedMessages.Count > 0
+            ? new NodeInput(collectedMessages, sources)
+            : new NodeInput(inputMessages, Sources: null);
     }
 
     /// <summary>
@@ -445,7 +450,10 @@ public class GraphOrchestrator : OrchestratorBase
         return fromOutputNode ?? ExtractMessage(steps.LastOrDefault(s => s.IsSuccess)?.Response);
     }
 
-    private sealed record LevelPlan(List<(string NodeId, IEnumerable<Message> Input)> Nodes, string? DeniedAgent);
+    // Sources: the steps whose outputs Messages holds, in that order; null when Messages are the orchestration's own input.
+    private sealed record NodeInput(List<Message> Messages, List<AgentStepResult>? Sources);
+
+    private sealed record LevelPlan(List<(string NodeId, NodeInput Input)> Nodes, string? DeniedAgent);
 
     /// <summary>
     /// Kahn 알고리즘으로 토폴로지 정렬 수행 (레벨별 그룹화)

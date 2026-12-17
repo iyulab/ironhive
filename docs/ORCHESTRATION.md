@@ -112,6 +112,11 @@ var result = await orch.ExecuteAsync(messages);
 // result.Steps: 각 에이전트 실행 결과
 ```
 
+다른 에이전트의 출력은 다음 에이전트에게 **user 메시지**로 건네진다 — 그 에이전트가 말한 것(텍스트 · 이미지 · 오디오)만, 생각과 도구 호출은 빼고.
+assistant 메시지로 건네면 모델은 그것을 이어 쓰고 새 답이 같은 메시지에 붙는다. Handoff · GroupChat · Graph 도 같은 규칙이며, 같은 에이전트의
+앞선 발언은 마지막 메시지가 아니면 assistant 로 남는다. 오케스트레이터의 히스토리와 체크포인트는 출력을 assistant 메시지로 둔다(컨텍스트 스코프 ·
+발언자 선택기가 그것을 읽는다). 에이전트가 실제로 받은 것은 `AgentStepResult.Input` 이다.
+
 ---
 
 ## ParallelOrchestrator

@@ -86,7 +86,7 @@ public class GroupChatOrchestrator : OrchestratorBase
                 }
 
                 // 에이전트 실행
-                var step = await ExecuteAgentAsync(agent, conversationHistory, cts.Token)
+                var step = await ExecuteAgentAsync(agent, conversationHistory, steps, cts.Token)
                     .ConfigureAwait(false);
                 steps.Add(step);
 

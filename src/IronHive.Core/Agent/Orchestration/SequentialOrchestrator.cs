@@ -64,7 +64,7 @@ public class SequentialOrchestrator : OrchestratorBase
                 var previousStep = steps.LastOrDefault();
                 if (!await CheckApprovalAsync(agent, previousStep, cts.Token).ConfigureAwait(false))
                 {
-                    await SaveCheckpointAsync(steps, currentMessages, cts.Token).ConfigureAwait(false);
+                    await SaveCheckpointAsync(steps, Options.AccumulateHistory ? accumulatedMessages : currentMessages, cts.Token).ConfigureAwait(false);
                     stopwatch.Stop();
                     return OrchestrationResult.Failure(
                         ApprovalDenied(agent),
@@ -73,14 +73,14 @@ public class SequentialOrchestrator : OrchestratorBase
                 }
 
                 var input = Options.AccumulateHistory ? accumulatedMessages : currentMessages;
-                var stepResult = await ExecuteAgentAsync(agent, input, cts.Token).ConfigureAwait(false);
+                var stepResult = await ExecuteAgentAsync(agent, input, EarlierSteps(steps), cts.Token).ConfigureAwait(false);
                 steps.Add(stepResult);
 
                 if (!stepResult.IsSuccess)
                 {
                     if (Options.StopOnAgentFailure)
                     {
-                        await SaveCheckpointAsync(steps, currentMessages, cts.Token).ConfigureAwait(false);
+                        await SaveCheckpointAsync(steps, Options.AccumulateHistory ? accumulatedMessages : currentMessages, cts.Token).ConfigureAwait(false);
                         stopwatch.Stop();
                         return OrchestrationResult.Failure(
                             FailureOf(stepResult),
@@ -94,7 +94,7 @@ public class SequentialOrchestrator : OrchestratorBase
                 PassOutputForward(stepResult, ref currentMessages, accumulatedMessages);
 
                 // 각 단계 완료 후 체크포인트 저장
-                await SaveCheckpointAsync(steps, currentMessages, cts.Token).ConfigureAwait(false);
+                await SaveCheckpointAsync(steps, Options.AccumulateHistory ? accumulatedMessages : currentMessages, cts.Token).ConfigureAwait(false);
             }
 
             stopwatch.Stop();
@@ -203,7 +203,7 @@ public class SequentialOrchestrator : OrchestratorBase
                     if (!await CheckApprovalAsync(
                             agent, steps.LastOrDefault(), cts.Token, evt => writer.WriteAsync(evt, cancellationToken)).ConfigureAwait(false))
                     {
-                        await SaveCheckpointAsync(steps, currentMessages, cts.Token).ConfigureAwait(false);
+                        await SaveCheckpointAsync(steps, Options.AccumulateHistory ? accumulatedMessages : currentMessages, cts.Token).ConfigureAwait(false);
 
                         await writer.WriteAsync(new OrchestrationStreamEvent
                         {
@@ -228,6 +228,7 @@ public class SequentialOrchestrator : OrchestratorBase
                     var stepResult = await ExecuteAgentStreamingStepAsync(
                         agent,
                         input,
+                        EarlierSteps(steps),
                         // 실시간으로 MessageDelta 이벤트 발행
                         chunk => writer.WriteAsync(new OrchestrationStreamEvent
                         {
@@ -249,7 +250,7 @@ public class SequentialOrchestrator : OrchestratorBase
 
                         if (Options.StopOnAgentFailure)
                         {
-                            await SaveCheckpointAsync(steps, currentMessages, cts.Token).ConfigureAwait(false);
+                            await SaveCheckpointAsync(steps, Options.AccumulateHistory ? accumulatedMessages : currentMessages, cts.Token).ConfigureAwait(false);
                             stopwatch.Stop();
                             await WriteFailedAsync(writer, FailureOf(stepResult), steps, stopwatch.Elapsed, cancellationToken)
                                 .ConfigureAwait(false);
@@ -269,7 +270,7 @@ public class SequentialOrchestrator : OrchestratorBase
                     PassOutputForward(stepResult, ref currentMessages, accumulatedMessages);
 
                     // 각 단계 완료 후 체크포인트 저장
-                    await SaveCheckpointAsync(steps, currentMessages, cts.Token).ConfigureAwait(false);
+                    await SaveCheckpointAsync(steps, Options.AccumulateHistory ? accumulatedMessages : currentMessages, cts.Token).ConfigureAwait(false);
                 }
 
                 stopwatch.Stop();
@@ -316,6 +317,10 @@ public class SequentialOrchestrator : OrchestratorBase
     private static string FailureOf(AgentStepResult step) => step.Error ?? $"Agent '{step.AgentName}' failed";
 
     private string OrchestrationTimedOut() => $"Orchestration timed out after {Options.Timeout.TotalSeconds}s";
+
+    // With PassOutputAsInput off the input is the caller's own messages, so there is no output in it to tell apart.
+    private List<AgentStepResult>? EarlierSteps(List<AgentStepResult> steps)
+        => Options.PassOutputAsInput ? steps : null;
 
     private void PassOutputForward(AgentStepResult step, ref List<Message> currentMessages, List<Message> accumulatedMessages)
     {
