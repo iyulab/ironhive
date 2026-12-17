@@ -3,6 +3,7 @@ using IronHive.Abstractions.Agent;
 using IronHive.Abstractions.Agent.Orchestration;
 using IronHive.Abstractions.Messages;
 using IronHive.Abstractions.Messages.Content;
+using IronHive.Core.Utilities;
 using IronHive.Abstractions.Tools;
 
 namespace IronHive.Core.Agent.Orchestration;
@@ -69,7 +70,9 @@ public class OrchestratorAgentAdapter : IAgent
                 }
                 : null,
             Model = string.Empty,
-            Timestamp = DateTime.UtcNow
+            Timestamp = DateTime.UtcNow,
+            Warnings = result.Steps.Aggregate((IReadOnlyList<MessageWarning>?)null,
+                (all, step) => MessageWarnings.Union(all, step.Response?.Warnings)),
         };
     }
 

@@ -39,9 +39,15 @@ public sealed class TruncatingResultDistiller : IResultDistiller
             ResponseId = response.ResponseId,
             DoneReason = response.DoneReason,
             Message = distilledMessage,
+            Suggestions = response.Suggestions,
             TokenUsage = response.TokenUsage,
+            ExtraBody = response.ExtraBody,
+            LogProbabilities = response.LogProbabilities,
             Model = response.Model,
-            Timestamp = response.Timestamp
+            Duration = response.Duration,
+            Timestamp = response.Timestamp,
+            Items = response.Items,
+            Warnings = response.Warnings
         };
 
         return Task.FromResult(distilledResponse);

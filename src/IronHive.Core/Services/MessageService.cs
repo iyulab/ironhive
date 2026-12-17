@@ -37,6 +37,7 @@ public class MessageService : IMessageService
         var collector = request.Suggestions != null ? new SuggestionCollector() : null;
         JsonObject? extraBody = null;
         IReadOnlyList<TokenLogProbability>? logProbabilities = null;
+        IReadOnlyList<MessageWarning>? warnings = null;
 
         for (var turn = 0; turn < context.MaxTurns; turn++)
         {
@@ -52,6 +53,7 @@ public class MessageService : IMessageService
             context.TokenUsage = MessageTokenUsage.Add(context.TokenUsage, res.TokenUsage);
             extraBody = res.ExtraBody;
             logProbabilities = res.LogProbabilities;
+            warnings = MessageWarnings.Union(warnings, res.Warnings);
 
             context.CurrentMessage ??= new Message { Role = MessageRole.Assistant };
             foreach (var content in res.Message?.Content ?? [])
@@ -78,6 +80,7 @@ public class MessageService : IMessageService
             TokenUsage = context.TokenUsage,
             ExtraBody = extraBody,
             LogProbabilities = logProbabilities,
+            Warnings = warnings,
             Model = request.Model,
             Duration = context.Elapsed,
             Timestamp = DateTime.UtcNow,
@@ -99,6 +102,7 @@ public class MessageService : IMessageService
         var parser = request.Suggestions != null ? new SuggestionCollector() : null;
         JsonObject? extraBody = null;
         IReadOnlyList<TokenLogProbability>? logProbabilities = null;
+        IReadOnlyList<MessageWarning>? warnings = null;
 
         for (var turn = 0; turn < context.MaxTurns; turn++)
         {
@@ -218,6 +222,7 @@ public class MessageService : IMessageService
                     context.TrackedId = mdr.ResponseId;
                     extraBody = mdr.ExtraBody;
                     logProbabilities = mdr.LogProbabilities;
+                    warnings = MessageWarnings.Union(warnings, mdr.Warnings);
                 }
                 else
                 {
@@ -249,6 +254,7 @@ public class MessageService : IMessageService
             TokenUsage = context.TokenUsage,
             ExtraBody = extraBody,
             LogProbabilities = logProbabilities,
+            Warnings = warnings,
             Model = request.Model,
             Duration = context.Elapsed,
             Timestamp = DateTime.UtcNow,
