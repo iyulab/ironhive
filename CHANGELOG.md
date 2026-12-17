@@ -3,7 +3,7 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
-## [Unreleased]
+## 0.86.0 — 2026-12-18
 
 ### Changed
 - **Breaking by observation: in an orchestration, the next agent reads another agent's output as a user message and answers it; it no longer goes on writing that output.** Sequential, handoff, group chat and graph orchestrators passed the previous answer on as an assistant message, so the model continued it and the new answer was added to the same message: `FinalOutput` held every answer, and an earlier step's `Response.Message` changed after it ran. Now each step keeps its own answer, `FinalOutput` is the last agent's alone, and what is handed over is what the agent said (text, images, audio - not its thinking or tool calls). An agent's own earlier turn in a group chat or handoff stays an assistant message unless it is the last one; the orchestrator's history and checkpoints still hold assistant messages. `AgentStepResult.Input` shows what the agent was sent. Migration: code that read the whole chain from `FinalOutput` reads `Steps` instead.
