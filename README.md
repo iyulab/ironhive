@@ -66,9 +66,12 @@ dotnet add package IronHive.Providers.OpenAI    # 또는 Anthropic, GoogleAI 등
 ### Standalone (콘솔)
 
 ```csharp
+using IronHive.Abstractions;
+using IronHive.Abstractions.Agent;
+using IronHive.Abstractions.Messages;
 using IronHive.Core;
+using IronHive.Core.Agent;
 using IronHive.Providers.OpenAI;
-using IronHive.Abstractions.Messages.Content;
 
 var hive = new HiveServiceBuilder()
     .AddOpenAIProviders("openai", new OpenAIConfig { ApiKey = "your-api-key" })

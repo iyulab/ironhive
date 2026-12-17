@@ -10,6 +10,7 @@ changes are expected and used freely for structural correctness.
 
 ### Fixed
 - **`MessageResponse.Warnings` reaches the caller of an agent, `IMessageService` and an orchestrator.** A setting the model did not take (a sampling value, a reasoning effort, a response format) was announced by the provider and dropped on the way: `MessageService` built its response without the warnings, on both paths. It now carries every distinct warning of all the calls of its tool loop; an orchestrator's step keeps them in both modes, an orchestrator used as an agent returns those of all its steps, and `TruncatingResultDistiller` keeps them (and the suggestions, extra body, log probabilities and items it also dropped).
+- **The README's first example compiles as pasted** into a new console project: it names all the namespaces it uses.
 
 ### Dependencies
 - `Anthropic` 13.15.0 -> 13.21.0, which needs `System.Text.Json` 10.0.16 or later: an application that pins a lower version gets NU1605. Two things the new SDK changes are kept as they were: a stream has no idle limit unless `AnthropicConfig.StreamIdleTimeout` sets one (the SDK would end it after 5 silent minutes), and a stream the connection ends early still surfaces as `HttpIOException` (the SDK wraps it in its own exception).

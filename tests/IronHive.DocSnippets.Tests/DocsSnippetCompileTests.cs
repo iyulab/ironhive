@@ -203,6 +203,26 @@ public class DocsSnippetCompileTests
             Documents[snippet.File].Value.ShouldCompile(snippet);
     }
 
+    /// <summary>
+    /// The README's first program is what a reader pastes into a new console project, so it compiles with the usings it
+    /// writes itself plus the ones the SDK adds (ImplicitUsings) - the other blocks are read with every package's usings.
+    /// </summary>
+    [Fact]
+    public void ReadmeQuickStart_CompilesAsPasted()
+    {
+        var quickStart = Snippets.First(s => s.File == "README.md" && s.Code.Contains("new HiveServiceBuilder()", StringComparison.Ordinal));
+        var asPasted = new SnippetCompiler(References)
+        {
+            Usings =
+            [
+                "System", "System.Collections.Generic", "System.IO", "System.Linq", "System.Net.Http", "System.Threading",
+                "System.Threading.Tasks",
+            ],
+        };
+
+        asPasted.ShouldCompile(quickStart);
+    }
+
     /// <summary>A document's type stand-ins compile against the current API (they belong to no single example).</summary>
     [Theory]
     [MemberData(nameof(CheckedDocuments))]
