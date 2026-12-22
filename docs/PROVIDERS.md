@@ -358,6 +358,7 @@ Anthropic 과 같은 형태로 `GoogleAIModelCapabilities`가 세대별 wire 규
 | Gemini 4 (Argon · Carbon) | `Level` — low · medium · high | **`false`** — «Not supported on Gemini 4 models» → `low` | `false` | `true` | `true` |
 | Gemini 4 Hydrogen | `Level` — low · … · **xhigh**(`XHigh` 요청이 `xhigh` 로 나간다 — 2026-11-20 실측, Google.GenAI 2.2.0) | **`false`** | `false` | **`false`** — vendor: `temperature`/`top_p`/`top_k` 를 빼라 | `true` |
 | Gemini 4 Neon | `Level` — low · … · **xhigh**(Hydrogen 처럼 받는다 — 실측) | **`false`**(Gemini 4 행 그대로) | `false` | `true`(Gemini 4 행 그대로) | `true` |
+| Gemini Helium (`gemini-helium` · `gemini-4-helium`) | `Level` — **minimal** · low · … · **xhigh**(2026-12-22 실측) | `true` — Gemini 4 중 유일 | `false` — `None` 은 `minimal` 로(어려운 질문에는 조금 생각한다) | `true` | `true`(Gemini 4 행 그대로) |
 
 `xhigh` 는 모델별로 갈린다 — 2026-11-20 실키 실측: Hydrogen · Neon 은 200, Argon · Carbon · 3.7 Flash 는 400 «Thinking level XHIGH is not supported for this model». 그래서 `GoogleAIModelCapabilities.SupportsXHighThinking`(기본 `false`)이 정하고, 받지 않는 모델의 `XHigh` 요청은 그 모델의 최고 단계 `high` 로 간다. Neon 행은 `xhigh` 만 프로브했고 나머지 칸은 Gemini 4 행을 따른다.
 

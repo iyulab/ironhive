@@ -164,6 +164,8 @@ public class GoogleAIModelCapabilitiesTests
     [Theory]
     [InlineData("gemini-4-hydrogen")]
     [InlineData("gemini-4-neon")]
+    [InlineData("gemini-helium")]
+    [InlineData("gemini-4-helium")]
     public void XHigh_OnTheModelsThatAcceptIt_GoesOutAsXhigh(string model)
     {
         var (_, config) = Generator().ToGoogleAIParams(Request(model, MessageThinkingEffort.XHigh));
@@ -181,6 +183,20 @@ public class GoogleAIModelCapabilitiesTests
         var (_, config) = Generator().ToGoogleAIParams(Request(model, MessageThinkingEffort.XHigh));
 
         config.ThinkingConfig!.ThinkingLevel.Should().Be(ThinkingLevel.High);
+    }
+
+    // Live 2026-12-22: Helium is the one Gemini 4 model that takes minimal. gemini-4-helium must not fall to the gemini-4 row, which lowers it.
+    [Theory]
+    [InlineData("gemini-helium")]
+    [InlineData("gemini-4-helium")]
+    public void Minimal_And_NoThinking_OnHelium_LeaveAsMinimal(string model)
+    {
+        var (_, minimal) = Generator().ToGoogleAIParams(Request(model, MessageThinkingEffort.Minimal));
+        var (_, off) = Generator().ToGoogleAIParams(Request(model, MessageThinkingEffort.None));
+
+        minimal.ThinkingConfig!.ThinkingLevel.Should().Be(ThinkingLevel.Minimal);
+        off.ThinkingConfig!.ThinkingLevel.Should().Be(ThinkingLevel.Minimal);
+        off.ThinkingConfig.ThinkingBudget.Should().BeNull();
     }
 
     [Fact]

@@ -3,6 +3,12 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## [Unreleased]
+
+### Added
+- **Google Gemini Helium has its own capability row** (`gemini-helium`, `gemini-4-helium`): it takes thinking levels `minimal` to `xhigh`. Before,
+  `gemini-4-helium` sent `low` when `minimal` or no thinking was asked for, and under both ids an `XHigh` request left as `high`.
+
 ## 0.86.1 — 2026-12-22
 
 ### Dependencies

@@ -58,7 +58,7 @@ public sealed record GoogleAIModelCapabilities
     /// 때만 의미). <c>true</c>이면 <see cref="IronHive.Abstractions.Messages.MessageThinkingEffort.XHigh"/> 요청이
     /// <c>xhigh</c>로 나가고, <c>false</c>이면 모델이 받는 최고 단계 <c>high</c>로 갑니다(다른 Level 모델은 <c>xhigh</c>에
     /// 400 «Thinking level XHIGH is not supported for this model»). 기본값 <c>false</c>. 2026-11-20 실키 실측: Gemini 4
-    /// Hydrogen · Neon 만 받고 Argon · Carbon · 3.7 Flash 는 거부합니다.
+    /// Hydrogen · Neon 만 받고 Argon · Carbon · 3.7 Flash 는 거부합니다. Gemini Helium 도 받습니다(2026-12-22 실측).
     /// </summary>
     public bool SupportsXHighThinking { get; init; }
 
@@ -164,6 +164,10 @@ public sealed record GoogleAIModelCapabilities
             // Neon is the family row (minimal off, sampling parameters as the family) plus xhigh: only the level was probed.
             ["gemini-4-hydrogen"] = new GoogleAIModelCapabilities { SupportsMinimalThinking = false, SupportsSamplingParameters = false, SupportsXHighThinking = true },
             ["gemini-4-neon"] = new GoogleAIModelCapabilities { SupportsMinimalThinking = false, SupportsXHighThinking = true },
+            // Gemini Helium (generateContent, 2026-12-22): minimal / low / medium / high / xhigh all answer 200 under both served ids. Minimal still
+            // spends a few thought tokens on a hard prompt, and so does a zero budget, so None leaves as minimal - the form the guide documents.
+            ["gemini-helium"] = new GoogleAIModelCapabilities { SupportsXHighThinking = true },
+            ["gemini-4-helium"] = new GoogleAIModelCapabilities { SupportsXHighThinking = true },
             // Gemini 3.8 Flash — minimal level returns an error; sampling parameters must not be set.
             ["gemini-3.8-flash"] = new GoogleAIModelCapabilities
             {
