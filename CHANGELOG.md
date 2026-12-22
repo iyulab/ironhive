@@ -9,6 +9,11 @@ changes are expected and used freely for structural correctness.
 - **Google Gemini Helium has its own capability row** (`gemini-helium`, `gemini-4-helium`): it takes thinking levels `minimal` to `xhigh`. Before,
   `gemini-4-helium` sent `low` when `minimal` or no thinking was asked for, and under both ids an `XHigh` request left as `high`.
 
+### Fixed
+- **Claude Sonnet 5.6 and Opus 5.6 no longer answer 400 to a request that asks for no thinking or for a forced tool call.** Sonnet 5.6 took the Sonnet 5 row and
+  sent `thinking: disabled`, and both sent `tool_choice: any`, which these models refuse. No thinking is now sent as the lowest effort, and a required tool as
+  `auto` with an instruction, as on Opus 5.5.
+
 ## 0.86.1 — 2026-12-22
 
 ### Dependencies

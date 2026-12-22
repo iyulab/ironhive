@@ -215,6 +215,10 @@ public sealed record AnthropicModelCapabilities
         table["claude-mythos-5-1"] = noForcedToolChoice;
         table["claude-mythos-5-2"] = noForcedToolChoice;
         table["claude-opus-5-5"] = noForcedToolChoice;
+        // Opus 5.6 and Sonnet 5.6 (live 2026-12-22): any / tool, disabled and between_tools are each a 400; effort low, xhigh and max answer. Without its own row Sonnet 5.6
+        // would take the Sonnet 5 row (its shorter prefix) and send `disabled`.
+        table["claude-opus-5-6"] = noForcedToolChoice;
+        table["claude-sonnet-5-6"] = noForcedToolChoice;
 
         // Adaptive thinking-off and effort rows (vendor docs 2026-09): disabled is accepted by Sonnet 5 and
         // Opus 4.6/4.7/4.8; Fable and Opus 5.5 reject it (400) and Opus 5 is steered to low effort instead; xhigh arrived

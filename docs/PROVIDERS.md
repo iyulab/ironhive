@@ -211,14 +211,14 @@ vendor 지식이라 provider 안의 `AnthropicModelCapabilities`가 갖는다 �
 | 세대 | `ThinkingStyle` | `SupportsForcedToolChoice` | 번역 |
 |---|---|---|---|
 | Claude 4.x (`claude-sonnet-4-5` 등) | `Budget` — `thinking: {type: enabled, budget_tokens}` | `true` | `RequiredToolChoice` → `tool_choice: any` |
-| Claude 5.1 / 5.2 (`claude-fable-5-1`, `claude-fable-5-2`, `claude-mythos-5-1`, `claude-mythos-5-2`) · Opus 5.5 (`claude-opus-5-5`) · Sonnet 5.5 (`claude-sonnet-5-5`) | `Adaptive` | **`false`** — `any`/`tool`은 400 | `tool_choice: auto` + 시스템 프롬프트 끝에 도구 호출 지시(vendor 마이그레이션 가이드의 처방) |
+| Claude 5.1 / 5.2 (`claude-fable-5-1`, `claude-fable-5-2`, `claude-mythos-5-1`, `claude-mythos-5-2`) · Opus 5.5 · 5.6 (`claude-opus-5-5`, `claude-opus-5-6`) · Sonnet 5.5 · 5.6 (`claude-sonnet-5-5`, `claude-sonnet-5-6`) | `Adaptive` | **`false`** — `any`/`tool`은 400 | `tool_choice: auto` + 시스템 프롬프트 끝에 도구 호출 지시(vendor 마이그레이션 가이드의 처방) |
 
 `Adaptive` 세대는 요청의 노력도를 `output_config.effort` 로 싣는다(Minimal·Low → `low` · Medium → `medium` · High →
 `high` · XHigh → `xhigh`, `SupportsXHighEffort=false`(4.6 세대)는 `high`). `MessageThinkingEffort.None` 은 «꺼 달라»다 —
 Claude Sonnet 5 · Opus 5 · Fable 은 `thinking` 을 생략해도 생각한다. 어떻게 끄는지는 모델이 받는 것이 달라
 `ThinkingOffStyle` 이 정한다: `Disabled`(Sonnet 5 · Opus 4.6~4.8)는 `thinking: {type: "disabled"}`, `BetweenTools`(Sonnet 5.5 —
 disabled 는 400)는 `thinking: {type: "between_tools"}` + `output_config.effort: low`(`between_tools` 는 high 이하 effort 만 받고 xhigh/max 는 400, display · budget 과는 함께 갈 수 없다 — 2026-11-19 실측; 도구 호출 사이의 생각은 남는다),
-`LowEffort`(기본: Fable · Opus 5.5: disabled 는 400 · Opus 5: vendor 가 끄기 대신 낮은 effort 를 권함 · 모르는 모델)는
+`LowEffort`(기본: Fable · Opus 5.5 · 5.6 · Sonnet 5.6: disabled 는 400(5.6 은 `between_tools` 도 — 2026-12-22 실측) · Opus 5: vendor 가 끄기 대신 낮은 effort 를 권함 · 모르는 모델)는
 `output_config.effort: low` 를 보낸다. `AnthropicConfig.ModelCapabilities` 로 모델별로 덮어쓸 수 있다(덮어쓰기도 가장 긴 접두로 찾으므로 `claude-sonnet-5` 로 건 항목은 `claude-sonnet-5-5` 도 덮는다 — 5.5 는 자기 id 로 따로 건다). `Budget` 세대는 생략이 곧 off 이고 `effort` 를 받지 않는다(Haiku 4.5 는
 400) — 아무것도 보내지 않는다. 2026-09-17 실키 실측(sonnet-5 · opus-5 · haiku-4-5, None/Low/XHigh 전부 400 없음).
 2026-09-24 실키 실측(opus-5-5): `tool_choice: any` 400 · `thinking: disabled` 400 · `effort: low` 정상.
@@ -226,7 +226,7 @@ disabled 는 400)는 `thinking: {type: "between_tools"}` + `output_config.effort
 **샘플링 값(`temperature` · `top_p` · `top_k`)은 싣지 않고, 뺐다고 알린다** — `SupportsSamplingParameters`(기본값 · 내장 표 전체가 `false`). 이 provider 가 말하는 API 버전(`anthropic-version: 2026-10-21`)에는 이 필드가 없어, 값을 실은 요청은 어느 모델이든 400(«temperature: Extra inputs are not permitted»)이다(`claude-sonnet-4-6` · `claude-haiku-4-5` 실측). 그래서 값을 싣지 않고, 호출자가 값을 넣었으면 응답에 경고 `sampling_parameters_not_applied` 가 실린다(아래 «공급자가 한 일을 응답이 알린다»). 값을 아직 받는 엔드포인트(`BaseUrl` 뒤의 게이트웨이 등)를 쓰면 `ModelCapabilities` 의 소비자 항목으로 `true` 를 준다 — 그때 생성기는 요청의 값을 싣되 두 규칙을 지킨다(옛 버전 `2023-06-01` 에서 Claude 4.x 로 실측): **생각하는 요청**(`ThinkingEffort` 가 `None` 보다 높고 thinking 이 실제로 실린 요청)에는 싣지 않고(`temperature` 0 · `top_p` 0.9 · `top_k` 모두 400 — 경고 «while thinking is on»), `temperature` 와 `top_p` 가 함께 오면 `temperature` 만 싣는다(400 «`temperature` and `top_p` cannot both be specified for this model. Please use only one.» — 경고가 `top_p` 를 «together with temperature» 로 알린다).
 
 노력도를 지정하지 않으면(`ThinkingEffort = null`) `output_config.effort` 를 보내지 않으므로 vendor 기본값이 적용된다 —
-Opus 5.5 의 기본값은 `medium` 으로 Opus 5(`high`)보다 한 단계 낮다. 모델 id 만 바꿔 옮기는 호출자는 생각 깊이가 조용히
+Opus 5.5 · 5.6 과 Sonnet 5.6 의 기본값은 `medium` 으로 Opus 5(`high`)보다 한 단계 낮다. 모델 id 만 바꿔 옮기는 호출자는 생각 깊이가 조용히
 줄어드니, 이전과 같은 깊이가 필요하면 `ThinkingEffort` 를 명시한다.
 
 `Budget` 세대의 예산(Minimal 1,024 · Low 4,000 · Medium 10,000 · High 20,000 · XHigh 32,000)은 `max_tokens` 보다

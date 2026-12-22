@@ -66,6 +66,8 @@ public class AnthropicModelCapabilitiesTests
     [InlineData("claude-opus-5-5")]
     [InlineData("claude-sonnet-5-5")]
     [InlineData("claude-sonnet-5-5-20261101")]
+    [InlineData("claude-opus-5-6")]
+    [InlineData("claude-sonnet-5-6")]
     public void RequiredToolChoice_OnAModelWithoutForcedChoice_LeavesAsAutoWithInstruction(string model)
     {
         var req = Generator().ToMessageCreateParams(Request(model, new RequiredToolChoice(), system: "Be brief."));
@@ -248,6 +250,8 @@ public class AnthropicModelCapabilitiesTests
     [InlineData("claude-fable-5-1")]
     [InlineData("claude-opus-5")]
     [InlineData("claude-opus-5-5")]   // live 2026-09-24: disabled is a 400 at every effort level
+    [InlineData("claude-opus-5-6")]   // live 2026-12-22: disabled and between_tools are both a 400
+    [InlineData("claude-sonnet-5-6")] // the same; the Sonnet 5 row is its shorter prefix and would send disabled
     public void NoThinking_OnAModelThatCannotDisable_IsTheLowestEffort(string model)
     {
         var req = Generator().ToMessageCreateParams(Request(model, effort: MessageThinkingEffort.None));

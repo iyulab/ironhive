@@ -69,6 +69,8 @@ public class AnthropicSamplingParametersTests
     [InlineData("claude-sonnet-5")]
     [InlineData("claude-sonnet-5-5")]
     [InlineData("claude-sonnet-5-5-20261101")]
+    [InlineData("claude-opus-5-6")]
+    [InlineData("claude-sonnet-5-6")]
     [InlineData("claude-haiku-5-5")]
     [InlineData("claude-opus-4-8")]
     [InlineData("claude-opus-4-7")]
