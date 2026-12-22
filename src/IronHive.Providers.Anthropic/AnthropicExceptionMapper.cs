@@ -74,6 +74,15 @@ internal static partial class AnthropicExceptionMapper
     }
 
     /// <summary>
+    /// Whether the API refused a thinking block because something before it changed since the model produced it. The error has
+    /// no code of its own; the vendor documents this sentence as the part of the message to recognise it by.
+    /// </summary>
+    public static bool IsThinkingBoundToOtherContent(AnthropicApiException exception)
+        => exception.StatusCode == System.Net.HttpStatusCode.BadRequest
+           && ReadError(exception) is var (_, _, message, _)
+           && message.Contains("block is bound to a different conversation", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The error body, type and sentence of an Anthropic error, wherever it arrived: an HTTP error
     /// (<see cref="AnthropicApiException"/>, body in <c>ResponseBody</c>) or an <c>event: error</c> inside a stream that had
     /// already started (<see cref="AnthropicSseException"/>, body in <c>Body</c> and no status). The sentence is the

@@ -57,6 +57,16 @@ public sealed record MessageWarning(string Code, string Message)
             "so the reply is not held to that format.");
 
     /// <summary>
+    /// 진행 중인 도구 턴의 사고 블록을 빼고 요청을 보냈습니다 — 모델이 그 사고를 한 뒤에 앞부분(시스템 프롬프트 · 도구 목록 · 이전 메시지)이
+    /// 바뀌어 공급자가 블록을 받지 않습니다. 답은 정상이지만 모델은 그 추론을 다시 읽지 못합니다. 앞부분을 그대로 두면 생기지 않습니다.
+    /// </summary>
+    /// <param name="model">요청한 모델.</param>
+    public static MessageWarning ThinkingHistoryDropped(string model) =>
+        new(MessageWarningCodes.ThinkingHistoryDropped,
+            $"The model '{model}' refused the earlier thinking of this tool turn because the system prompt, the tools or an earlier message " +
+            "changed after it was produced: the request was sent without that thinking. Keep them unchanged during a tool loop to keep it.");
+
+    /// <summary>
     /// <see cref="SamplingParametersNotApplied"/> 의 조건 — 생각(추론)하는 요청은 샘플링 값을 받지 않습니다
     /// (Anthropic 의 thinking, OpenAI 의 <c>reasoning.effort</c> 가 <c>none</c> 보다 높은 요청).
     /// </summary>
@@ -74,6 +84,9 @@ public static class MessageWarningCodes
 {
     /// <summary>요청한 사고 설정을 적용하지 못했습니다 — <see cref="MessageWarning.ThinkingNotApplied"/>.</summary>
     public const string ThinkingNotApplied = "thinking_not_applied";
+
+    /// <summary>앞부분이 바뀌어 받지 않는 사고 블록을 빼고 보냈습니다 — <see cref="MessageWarning.ThinkingHistoryDropped"/>.</summary>
+    public const string ThinkingHistoryDropped = "thinking_history_dropped";
 
     /// <summary>서버의 400 에 맞춰 <c>reasoning_effort</c> 모양을 바꿔 다시 보냈습니다 — <see cref="MessageWarning.ReasoningEffortAdapted"/>.</summary>
     public const string ReasoningEffortAdapted = "reasoning_effort_adapted";

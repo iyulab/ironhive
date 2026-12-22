@@ -223,6 +223,11 @@ disabled 는 400)는 `thinking: {type: "between_tools"}` + `output_config.effort
 400) — 아무것도 보내지 않는다. 2026-09-17 실키 실측(sonnet-5 · opus-5 · haiku-4-5, None/Low/XHigh 전부 400 없음).
 2026-09-24 실키 실측(opus-5-5): `tool_choice: any` 400 · `thinking: disabled` 400 · `effort: low` 정상.
 
+**사고 블록은 앞부분에 묶여 있다** — Claude 5.1 이후 모델은 사고 블록의 서명에 그 앞의 내용(시스템 프롬프트 · 도구 목록 · 이전 메시지)을 기록하고, 그것이 바뀐 뒤 블록이 다시 오면
+400(«The block is bound to a different conversation»)으로 거절한다(Fable 5.2 · Opus 5.6 · Sonnet 5.6 은 항상, Fable 5.1 · Opus 5.5 · Sonnet 5.5 · Haiku 5.5 는 경우에 따라). 도구 루프에서는 첫 라운드에만
+도구 호출을 강제하거나 라운드 사이에 도구 목록을 바꾸는 것으로도 생긴다. provider 는 거절된 라운드를 그 사고 블록 없이 한 번 다시 보내고(스트리밍 · 토큰 세기도 같다), 같은 블록은 이후 라운드에서
+처음부터 뺀다. 뺀 호출의 응답에는 경고 `thinking_history_dropped` 가 실린다. 모델은 그 추론을 다시 읽지 못하므로, 루프 동안 시스템 프롬프트와 도구 목록을 그대로 두는 것이 가장 좋다.
+
 **샘플링 값(`temperature` · `top_p` · `top_k`)은 싣지 않고, 뺐다고 알린다** — `SupportsSamplingParameters`(기본값 · 내장 표 전체가 `false`). 이 provider 가 말하는 API 버전(`anthropic-version: 2026-10-21`)에는 이 필드가 없어, 값을 실은 요청은 어느 모델이든 400(«temperature: Extra inputs are not permitted»)이다(`claude-sonnet-4-6` · `claude-haiku-4-5` 실측). 그래서 값을 싣지 않고, 호출자가 값을 넣었으면 응답에 경고 `sampling_parameters_not_applied` 가 실린다(아래 «공급자가 한 일을 응답이 알린다»). 값을 아직 받는 엔드포인트(`BaseUrl` 뒤의 게이트웨이 등)를 쓰면 `ModelCapabilities` 의 소비자 항목으로 `true` 를 준다 — 그때 생성기는 요청의 값을 싣되 두 규칙을 지킨다(옛 버전 `2023-06-01` 에서 Claude 4.x 로 실측): **생각하는 요청**(`ThinkingEffort` 가 `None` 보다 높고 thinking 이 실제로 실린 요청)에는 싣지 않고(`temperature` 0 · `top_p` 0.9 · `top_k` 모두 400 — 경고 «while thinking is on»), `temperature` 와 `top_p` 가 함께 오면 `temperature` 만 싣는다(400 «`temperature` and `top_p` cannot both be specified for this model. Please use only one.» — 경고가 `top_p` 를 «together with temperature» 로 알린다).
 
 노력도를 지정하지 않으면(`ThinkingEffort = null`) `output_config.effort` 를 보내지 않으므로 vendor 기본값이 적용된다 —

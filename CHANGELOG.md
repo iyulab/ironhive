@@ -9,7 +9,16 @@ changes are expected and used freely for structural correctness.
 - **Google Gemini Helium has its own capability row** (`gemini-helium`, `gemini-4-helium`): it takes thinking levels `minimal` to `xhigh`. Before,
   `gemini-4-helium` sent `low` when `minimal` or no thinking was asked for, and under both ids an `XHigh` request left as `high`.
 
+- **`MessageWarning.ThinkingHistoryDropped(model)`** and the code `MessageWarningCodes.ThinkingHistoryDropped` (`"thinking_history_dropped"`): the request was sent without the
+  earlier thinking of its tool turn, because the model no longer accepts it (see Fixed).
+
 ### Fixed
+- **A tool loop on Claude Sonnet 5.6, Opus 5.6 and Fable 5.2 no longer ends with a 400 «The block is bound to a different conversation».** These models refuse a thinking block once the
+  system prompt, the tools or an earlier message changed after it - which a loop does by itself: `ToolChoice` required in the first round only failed on every second round, as did a tool
+  set that changes between rounds. The Anthropic provider now sends that round again without the refused thinking (also when streaming and when counting tokens), leaves it out of the
+  turn's later rounds, and says so with the warning above. Keep the system prompt and the tools unchanged during a loop to keep the thinking.
+- **A required tool call together with a thinking effort works on the Claude models with a thinking budget** (`claude-haiku-4-5` and earlier 4.x). They answer 400 «Thinking may not be
+  enabled when tool_choice forces tool use»; the requirement now goes out as `auto` with an instruction, as on the models that take no forced call.
 - **Claude Sonnet 5.6 and Opus 5.6 no longer answer 400 to a request that asks for no thinking or for a forced tool call.** Sonnet 5.6 took the Sonnet 5 row and
   sent `thinking: disabled`, and both sent `tool_choice: any`, which these models refuse. No thinking is now sent as the lowest effort, and a required tool as
   `auto` with an instruction, as on Opus 5.5.

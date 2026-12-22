@@ -1,7 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using Anthropic;
+using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
 using IronHiveMessage = IronHive.Abstractions.Messages.Message;
 using IronHiveMessageRole = IronHive.Abstractions.Messages.MessageRole;
@@ -28,6 +31,7 @@ public class AnthropicMessageGenerator : IMessageGenerator
     private readonly IReadOnlyDictionary<string, AnthropicModelCapabilities>? _capabilityOverrides;
     private readonly TimeSpan _streamIdleTimeout = System.Threading.Timeout.InfiniteTimeSpan;
     private readonly AnthropicPromptCaching _promptCaching = AnthropicPromptCaching.FiveMinutes;
+    private readonly UnboundThinking _unboundThinking = new();
 
     public AnthropicMessageGenerator(string apiKey)
         : this(new AnthropicConfig { ApiKey = apiKey })
@@ -90,8 +94,9 @@ public class AnthropicMessageGenerator : IMessageGenerator
     {
         RejectUnsupported(request);
         var warnings = new List<MessageWarning>();
-        var req = ToMessageCreateParams(request, warnings);
-        var res = await ClientFor(request).Messages.Create(req, cancellationToken)
+        var client = ClientFor(request);
+        var res = await SendAsync(
+                request, warnings, (replay, notes) => client.Messages.Create(ToMessageCreateParams(request, notes, replay), cancellationToken))
             .MapException(ex => AnthropicExceptionMapper.Map(ex, cancellationToken));
 
         var content = new List<MessageContent>();
@@ -172,7 +177,6 @@ public class AnthropicMessageGenerator : IMessageGenerator
     {
         RejectUnsupported(request);
         var warnings = new List<MessageWarning>();
-        var req = ToMessageCreateParams(request, warnings);
         var client = ClientFor(request);
 
         string? id = null;
@@ -182,7 +186,7 @@ public class AnthropicMessageGenerator : IMessageGenerator
         var finished = false;
 
         await foreach (var evt in ProviderStreams.WithIdleTimeout(
-                ct => client.Messages.CreateStreaming(req, ct), _streamIdleTimeout, cancellationToken)
+                ct => OpenStreamAsync(client, request, warnings, ct), _streamIdleTimeout, cancellationToken)
             .MapException(ex => AnthropicExceptionMapper.Map(ex, cancellationToken), cancellationToken))
         {
             // 1. 메시지 시작 이벤트
@@ -344,17 +348,137 @@ public class AnthropicMessageGenerator : IMessageGenerator
         MessageGenerationRequest request,
         CancellationToken cancellationToken = default)
     {
-        var result = await ClientFor(request).Messages.CountTokens(ToMessageCountTokensParams(request), cancellationToken);
+        var client = ClientFor(request);
+        var result = await SendAsync(
+            request, warnings: null, (replay, _) => client.Messages.CountTokens(ToMessageCountTokensParams(request, replay), cancellationToken));
         return (int)result.InputTokens;
+    }
+
+    /// <summary>
+    /// Sends a request with the thinking of its open tool turn, and once more without it when the API answers that the thinking
+    /// is bound to other content. Claude 5.1 and later record in a thinking block's signature what came before it (system prompt,
+    /// tools, earlier messages) and refuse the block once any of that changed - which a tool loop does by itself: a tool set
+    /// that grows or is withdrawn between rounds, earlier results shortened, a tool call required in the first round only.
+    /// The answer to the request without it says so (<see cref="MessageWarning.ThinkingHistoryDropped"/>). A block refused once
+    /// is refused again behind the same prompt and tools, so those requests leave it out from the start.
+    /// </summary>
+    private async Task<T> SendAsync<T>(
+        MessageGenerationRequest request, List<MessageWarning>? warnings, Func<bool, List<MessageWarning>?, Task<T>> send)
+    {
+        var thinking = ReplayedThinking(request);
+        if (thinking is null)
+            return await send(true, warnings);
+
+        if (!_unboundThinking.Contains(thinking))
+        {
+            try
+            {
+                return await send(true, warnings);
+            }
+            catch (AnthropicApiException ex) when (AnthropicExceptionMapper.IsThinkingBoundToOtherContent(ex))
+            {
+                _unboundThinking.Add(thinking);
+                warnings?.Clear(); // the second translation reports the same adjustments again
+            }
+        }
+
+        var response = await send(false, warnings);
+        warnings?.Add(MessageWarning.ThinkingHistoryDropped(request.Model));
+        return response;
+    }
+
+    // The same for a stream: the refusal is the HTTP answer, so it arrives before the first event and nothing has been
+    // handed out yet.
+    private async IAsyncEnumerable<RawMessageStreamEvent> OpenStreamAsync(
+        IAnthropicClient client,
+        MessageGenerationRequest request,
+        List<MessageWarning> warnings,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var (events, any) = await SendAsync(request, warnings, async (replay, notes) =>
+        {
+            var opened = client.Messages.CreateStreaming(ToMessageCreateParams(request, notes, replay), cancellationToken)
+                .GetAsyncEnumerator(cancellationToken);
+            try
+            {
+                return (opened, await opened.MoveNextAsync());
+            }
+            catch
+            {
+                await opened.DisposeAsync();
+                throw;
+            }
+        });
+
+        await using (events)
+        {
+            for (; any; any = await events.MoveNextAsync())
+                yield return events.Current;
+        }
+    }
+
+    /// <summary>
+    /// What identifies the thinking <see cref="ToMessageCreateParams"/> sends back for this request - the first block of the
+    /// open tool turn - together with the prompt and tools in front of it, or null when it sends none. The prefix belongs to it: a
+    /// side request about the same turn (a token count, a summary) with another prompt is refused where the turn's own is not.
+    /// </summary>
+    private static string? ReplayedThinking(MessageGenerationRequest request)
+    {
+        if (request.ThinkingEffort == MessageThinkingEffort.None
+            || request.Messages.LastOrDefault() is not { Role: IronHiveMessageRole.Assistant } turn)
+            return null;
+
+        var block = turn.GroupContentByToolBoundary().FirstOrDefault()?
+            .OfType<ThinkingMessageContent>()
+            .Select(t => t.Format == ThinkingFormat.Secure ? t.Value : t.Signature)
+            .FirstOrDefault(id => !string.IsNullOrEmpty(id));
+        if (block is null)
+            return null;
+
+        var choice = request.ToolChoice is FunctionToolChoice named ? string.Join(',', named.Names) : request.ToolChoice?.GetType().Name;
+        var tools = request.Tools?.Select(t => t.UniqueName + "\u0001" + t.Description) ?? [];
+        return string.Join('\0', [block, request.Model, request.System, request.Instructions, choice, .. tools]);
+    }
+
+    /// <summary>The thinking blocks the API has refused as bound to other content; the oldest are forgotten.</summary>
+    private sealed class UnboundThinking
+    {
+        private const int Capacity = 256;
+        private readonly Lock _lock = new();
+        private readonly HashSet<string> _known = new(StringComparer.Ordinal);
+        private readonly Queue<string> _order = new();
+
+        public bool Contains(string thinking)
+        {
+            lock (_lock)
+                return _known.Contains(Key(thinking));
+        }
+
+        public void Add(string thinking)
+        {
+            lock (_lock)
+            {
+                var key = Key(thinking);
+                if (!_known.Add(key))
+                    return;
+                _order.Enqueue(key);
+                if (_order.Count > Capacity)
+                    _known.Remove(_order.Dequeue());
+            }
+        }
+
+        // A signature can be several kilobytes long; its hash is enough to recognise it.
+        private static string Key(string thinking)
+            => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(thinking)));
     }
 
     /// <summary>
     /// The count-tokens request for what <see cref="ToMessageCreateParams"/> would send — same model, messages,
     /// system prompt, tools, thinking and output config.
     /// </summary>
-    internal MessageCountTokensParams ToMessageCountTokensParams(MessageGenerationRequest request)
+    internal MessageCountTokensParams ToMessageCountTokensParams(MessageGenerationRequest request, bool replayThinking = true)
     {
-        var createParams = ToMessageCreateParams(request);
+        var createParams = ToMessageCreateParams(request, replayThinking: replayThinking);
         return new MessageCountTokensParams
         {
             Model = createParams.Model,
@@ -379,7 +503,8 @@ public class AnthropicMessageGenerator : IMessageGenerator
     /// </summary>
     // Internal so that the request translation can be asserted without a network: the model-generation
     // policy (AnthropicModelCapabilities) decides what reaches the wire, and that is what the facts check.
-    internal MessageCreateParams ToMessageCreateParams(MessageGenerationRequest request, List<MessageWarning>? warnings = null)
+    internal MessageCreateParams ToMessageCreateParams(
+        MessageGenerationRequest request, List<MessageWarning>? warnings = null, bool replayThinking = true)
     {
         var capabilities = AnthropicModelCapabilities.Resolve(request.Model, _capabilityOverrides);
 
@@ -433,7 +558,7 @@ public class AnthropicMessageGenerator : IMessageGenerator
                     // ToolUseMessageContent 이전에 반드시 추론 메시지가 존재해야 합니다.
                     var isLastMessage = message == request.Messages.Last();
                     var isFirstGroup = group == groups.First();
-                    if (isLastMessage && isFirstGroup && request.ThinkingEffort != MessageThinkingEffort.None)
+                    if (replayThinking && isLastMessage && isFirstGroup && request.ThinkingEffort != MessageThinkingEffort.None)
                     {
                         foreach (var thinkingItem in group.OfType<ThinkingMessageContent>())
                         {
@@ -679,7 +804,10 @@ public class AnthropicMessageGenerator : IMessageGenerator
         // auto 로 바꾸지도 않습니다 — 강등은 wire 의 지시문으로 보입니다.
         var system = request.System ?? string.Empty;
         var toolChoice = request.ToolChoice;
-        if (!capabilities.SupportsForcedToolChoice && toolChoice is RequiredToolChoice or FunctionToolChoice)
+        // budget_tokens thinking and a forced call do not go together either, on the models that take each alone (400 «Thinking may
+        // not be enabled when tool_choice forces tool use.», claude-haiku-4-5); adaptive thinking takes both.
+        var takesForcedToolChoice = capabilities.SupportsForcedToolChoice && thinking?.TryPickEnabled(out _) is not true;
+        if (!takesForcedToolChoice && toolChoice is RequiredToolChoice or FunctionToolChoice)
         {
             system = AnthropicHelper.AppendForcedToolChoiceInstruction(system, toolChoice);
             toolChoice = new AutoToolChoice();
