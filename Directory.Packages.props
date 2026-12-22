@@ -26,7 +26,7 @@
     <PackageVersion Include="Microsoft.Testing.Extensions.HangDump" Version="2.5.3" />
   </ItemGroup>
   <ItemGroup Label="Serialization">
-    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Tomlyn" Version="2.11.1" />
   </ItemGroup>
   <ItemGroup Label="JSON Schema">
