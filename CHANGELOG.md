@@ -5,6 +5,8 @@ changes are expected and used freely for structural correctness.
 
 ## [Unreleased]
 
+## 0.87.0 — 2026-12-22
+
 ### Added
 - **Google Gemini Helium has its own capability row** (`gemini-helium`, `gemini-4-helium`): it takes thinking levels `minimal` to `xhigh`. Before,
   `gemini-4-helium` sent `low` when `minimal` or no thinking was asked for, and under both ids an `XHigh` request left as `high`.
