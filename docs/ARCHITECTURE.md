@@ -212,11 +212,18 @@ provider 가 멀티턴 연속성을 위해 붙이는 **서명**은 두 자리로
 
 ## 관측성 (Observability)
 
-`HiveTelemetry` 정적 클래스가 OpenTelemetry 추적을 제공합니다:
+오케스트레이터가 `HiveTelemetry` 로 자기 층만 냅니다 — `AddSource("IronHive")` · `AddMeter("IronHive")` 로 구독합니다:
 
-- `ActivitySource`: `"IronHive"` — 에이전트/오케스트레이션 단위 추적
-- `Meter`: `"IronHive"` — 토큰 사용량, 실행 시간 메트릭
-- [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) 준수 — 공급자 `gen_ai.provider.name`, 작업 `chat` · `embeddings` · `execute_tool` · `invoke_agent` · `invoke_workflow`(오케스트레이션, 패턴은 `ironhive.orchestration.*`)
+| 나오는 것 | 언제 | 이름 · 속성 |
+|---|---|---|
+| span `invoke_agent {에이전트}` | 오케스트레이터가 에이전트 하나를 실행할 때 | `gen_ai.agent.name` · `gen_ai.request.model` · `gen_ai.response.*` · `gen_ai.usage.*`, 실패면 `error.type` |
+| span `invoke_workflow {이름}` | `GraphOrchestrator` 실행 | `gen_ai.agent.name` · `ironhive.orchestration.*` |
+| 히스토그램 `gen_ai.invoke_agent.duration`(초) | 에이전트 실행마다(스트리밍 포함) | `gen_ai.agent.name` · `gen_ai.request.model`, 실패면 `error.type` |
+
+에이전트를 오케스트레이터 없이 직접 부르면 이 라이브러리의 span 은 없습니다. **모델 호출 · 도구 실행 · 토큰 사용량**은 Microsoft.Extensions.AI 의 층이 냅니다 —
+생성기를 `ChatClientAdapter` 로 `IChatClient` 로 만들고 그 파이프라인에 `UseOpenTelemetry()` 를 답니다.
+
+이름과 속성은 [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai)의 in-process agent 정의를 따릅니다. 그 규약은 아직 개발 단계이고 판 번호가 없어, 2026-12-23 의 main 을 기준으로 했습니다.
 
 ---
 

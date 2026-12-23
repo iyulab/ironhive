@@ -35,7 +35,7 @@
 - **M.E.AI 호환** — 패키지 `IronHive.Extensions.AI`(의존: Abstractions 뿐 — Core 없이 provider 를 `IChatClient` 로): `generator.AsChatClient(model, provider)` · `AsEmbeddingGenerator(model[, dimensions])`(차원을 주면 `EmbeddingGeneratorMetadata.DefaultModelDimensions` 로 알리고 벡터 크기를 검사) · `AIToolAdapter`(임의의 `AITool`을 `ITool`로 래핑·실행 — MCP `McpClientTool` 등). 도구 인자 스트리밍(opt-in): `ChatOptions.AdditionalProperties[ChatClientAdapter.StreamToolArgumentsKey] = true` 이면 스트리밍 응답이 인자를 쓰이는 동안 `FunctionCallDeltaContent`(`CallId` · 첫 조각의 `Name` · `ArgumentsFragment`)로도 내고, 완전한 `FunctionCallContent` 가 뒤따른다(Chat Completions·Responses·Anthropic — Anthropic 은 이때 도구마다 `eager_input_streaming` 을 켜서 서버가 입력을 끝까지 모았다 보내지 않게 한다(`MessageGenerationRequest.StreamToolArguments`, 서버 검증 없음). Google 은 호출을 한 번에 보낸다). `using IronHive.Extensions.AI;`
 - **에이전트 미들웨어** — `RetryMiddleware` · `TimeoutMiddleware` · `CircuitBreakerMiddleware` · `FallbackMiddleware` · `RateLimitMiddleware` · `BulkheadMiddleware` · `CachingMiddleware` · `LoggingMiddleware` · `CompositeMiddleware`. opt-in: `agent.WithMiddleware(…)`. 메시지 단위 미들웨어(예: `ToolResultBudgetMiddleware`)는 `HiveServiceBuilder.AddMessageMiddleware(…)`([docs/MIDDLEWARE.md](docs/MIDDLEWARE.md))
 - **함수 도구** — `tools.AddFunctionTool<T>()`(또는 인스턴스·델리게이트 오버로드)로 .NET 메서드를 에이전트 도구(`IToolCollection`)로 등록([docs/TOOLS.md](docs/TOOLS.md))
-- **텔레메트리** — 오케스트레이터가 `HiveTelemetry.SourceName`(`"IronHive"`) 이름의 `ActivitySource` · `Meter` 로 trace·metric 을 낸다. OpenTelemetry 의 `AddSource`/`AddMeter` 로 구독하면 켜진다
+- **텔레메트리** — 오케스트레이터가 `HiveTelemetry.SourceName`(`"IronHive"`) 이름의 `ActivitySource` · `Meter` 로 에이전트 실행의 trace·metric 을 낸다(모델 호출 · 토큰은 M.E.AI 의 `UseOpenTelemetry()`). OpenTelemetry 의 `AddSource`/`AddMeter` 로 구독하면 켜진다
 - **구조화 출력** — `OutputFormat.For<T>()`/`For(schema)` 는 스키마로 구속, `OutputFormat.Json` 은 스키마 없는 JSON 모드(provider 네이티브 JSON 모드로 번역 — OpenAI `json_object`, Gemini `responseMimeType`, Anthropic 은 시스템 지시). `AgentInvokeOptions.OutputFormat` 또는 `IChatClient` 의 `ChatOptions.ResponseFormat` 으로 켠다
 - **도구 결과 텍스트화** — `ToolOutput.ToText()`가 결과 블록을 문자열 하나로 평탄화(텍스트는 줄바꿈으로, 텍스트 아닌 블록은 `[image content omitted]` 또는 호출자가 준 문구) — 텍스트만 나르는 소비자·wire 용([docs/TOOLS.md](docs/TOOLS.md))
 - **도구 결과 합계 예산** — `ToolResultBudgetMiddleware`가 한 호출의 도구 루프 전체에서 모델에 보내는 결과 텍스트 합계를 제한(작은 문맥 창 대응, [docs/TOOLS.md](docs/TOOLS.md))
@@ -47,12 +47,15 @@
 
 ## 왜 IronHive인가
 
-2026년 4월 Microsoft Agent Framework 1.0이 AutoGen과 Semantic Kernel을 통합해 GA로 출시되며 .NET LLM 오케스트레이션의 유력한 기본 선택지로 떠올랐습니다. IronHive는 이와 다른 설계 축을 선택합니다 — **로컬 우선, 클라우드 무의존**입니다.
+.NET 의 에이전트 프레임워크로는 Microsoft Agent Framework 가 유력한 기본 선택지입니다. `IChatClient` 를 주는 서비스면 무엇이든, 로컬 모델까지 쓸 수 있고, 워크플로와 호스팅 통합의 폭이 넓습니다. IronHive 가 힘을 쓰는 곳은 그 아래의 **공급자 층**입니다.
 
-- **완전한 로컬 추론 루프** — [lm-supply](https://github.com/iyulab/lm-supply)로 LLM 생성·임베딩·리랭킹·OCR까지 GGUF/ONNX 백엔드로 순수 .NET에서 실행합니다. 클라우드 계정이나 네트워크 연결 없이도 에이전트 루프 전체가 동작합니다.
+- **한 꼴의 실패** — 컨텍스트 초과 · 속도 제한 · 결제 거절 · 중간에 끊긴 스트림이 공급자와 무관하게 같은 예외 타입으로 옵니다. 공급자가 요청의 일부를 받지 않아 빼거나 바꾸면 응답의 경고(`Warnings`)가 말합니다.
+- **모델이 받는 요청** — 모델 세대마다 다른 추론 설정 · 도구 강제 · 샘플링 제한을 능력 표로 갖고, 같은 요청을 그 모델이 받는 모양으로 바꿉니다. 추론 블록과 서명은 다음 요청에 그대로 되돌려 보냅니다.
+- **사용량의 세부** — 캐시에서 읽은 · 캐시에 쓴(보관 시간별) · 추론에 쓴 토큰을 공급자와 무관하게 같은 필드로 받습니다.
+- ** 로컬 추론 루프** — [lm-supply](https://github.com/iyulab/lm-supply)로 LLM 생성·임베딩·리랭킹·OCR까지 GGUF/ONNX 백엔드로 순수 .NET에서 실행합니다. 클라우드 계정이나 네트워크 연결 없이도 에이전트 루프 전체가 동작합니다.
 - **RAG 는 같은 생태계의 전용 스택으로** — 문서 처리([FileFlux](https://github.com/iyulab/FileFlux)/[WebFlux](https://github.com/iyulab/WebFlux))부터 하이브리드 검색([FluxIndex](https://github.com/iyulab/FluxIndex))까지 같은 .NET 생태계 패키지로 구성합니다.
 
-Azure 생태계에 이미 투자한 팀이라면 Microsoft Agent Framework가 자연스러운 선택입니다. 오프라인/에어갭 환경, 데이터 상주 요구사항, 또는 클라우드 종속을 피하려는 .NET 애플리케이션이라면 IronHive가 그 자리를 채웁니다.
+둘은 함께 쓸 수 있습니다 — IronHive 의 생성기는 `ChatClientAdapter` 로 `IChatClient` 가 되므로 Agent Framework 의 에이전트가 그 위에서 돕니다. 호스팅 통합이나 내구성 있는 워크플로가 먼저라면 Agent Framework 를, 여러 공급자를 바꿔 가며 같은 동작을 얻는 것이 먼저라면 IronHive 를 고르십시오.
 
 ## 설치
 

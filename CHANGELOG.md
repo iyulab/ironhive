@@ -12,7 +12,13 @@ changes are expected and used freely for structural correctness.
 - **Thinking a model no longer accepts is dropped block by block.** When Claude refuses a block because the system prompt, the tools or an earlier message changed, the provider asks the API
   to drop only such blocks (`block_binding: drop_block`) and keeps the rest; it used to leave out all of it. The warning `thinking_history_dropped` still says so.
 
+- **Breaking: the orchestrators record an agent's duration as `gen_ai.invoke_agent.duration`,** the metric the GenAI conventions define for it, with the agent's name and model and `error.type` on
+  failure. It was `gen_ai.client.operation.duration`, which is for model calls, next to a `gen_ai.client.operation.count` and a `success` attribute the conventions do not have.
+  `gen_ai.response.finish_reasons` is an array now. **Migration**: point dashboards at the new metric; the number of runs is the histogram's count. `HiveTelemetry.RecordOperationDuration`
+  is `RecordAgentDuration`, and the attribute and operation constants nothing emitted are gone.
+
 ### Fixed
+- **A streamed agent run has a duration.** It was recorded as 0 s, and a stream that failed was not recorded at all; its span now also carries the finish reason and token usage.
 - **A conversation begun with another provider goes on with Claude.** Reasoning signed by the other provider is a 400 «Invalid `signature` in `thinking` block» wherever it stands; it is
   now left out, and the model's own thinking is kept.
 

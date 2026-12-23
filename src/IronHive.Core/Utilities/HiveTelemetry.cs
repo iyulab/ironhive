@@ -4,9 +4,13 @@ using System.Diagnostics.Metrics;
 namespace IronHive.Core.Utilities;
 
 /// <summary>
-/// IronHive 프레임워크의 OpenTelemetry 계측을 제공합니다.
-/// GenAI Semantic Conventions을 따릅니다.
+/// 오케스트레이션과 그 안의 에이전트 실행을 OpenTelemetry 로 냅니다. 이름과 속성은 GenAI semantic conventions(개발 단계 —
+/// 판 번호가 없어 2026-12-23 의 main 을 따랐습니다)의 in-process <c>invoke_agent</c> span · 지표를 씁니다.
 /// </summary>
+/// <remarks>
+/// 모델 호출과 도구 실행의 span · 토큰 지표는 내지 않습니다. 그것은 Microsoft.Extensions.AI 의 <c>UseOpenTelemetry()</c> ·
+/// <c>UseFunctionInvocation()</c> 이 <c>IChatClient</c> 위에서 냅니다.
+/// </remarks>
 public static class HiveTelemetry
 {
     /// <summary>
@@ -33,13 +37,7 @@ public static class HiveTelemetry
     public static class Attributes
     {
         // 요청 속성
-        /// <summary>The provider as the client sees it (<c>openai</c>, <c>anthropic</c>, …). Replaces the deprecated <c>gen_ai.system</c>.</summary>
-        public const string GenAiProviderName = "gen_ai.provider.name";
         public const string GenAiRequestModel = "gen_ai.request.model";
-        public const string GenAiRequestMaxTokens = "gen_ai.request.max_tokens";
-        public const string GenAiRequestTemperature = "gen_ai.request.temperature";
-        public const string GenAiRequestTopP = "gen_ai.request.top_p";
-        public const string GenAiRequestStopSequences = "gen_ai.request.stop_sequences";
 
         // 응답 속성
         public const string GenAiResponseModel = "gen_ai.response.model";
@@ -57,14 +55,9 @@ public static class HiveTelemetry
         public const string GenAiAgentName = "gen_ai.agent.name";
         public const string GenAiAgentDescription = "gen_ai.agent.description";
 
-        // Tool 속성
-        public const string GenAiToolName = "gen_ai.tool.name";
-        public const string GenAiToolCallId = "gen_ai.tool.call.id";
-
         // Orchestration 속성
         public const string OrchestrationName = "ironhive.orchestration.name";
         public const string OrchestrationId = "ironhive.orchestration.id";
-        public const string OrchestrationStepIndex = "ironhive.orchestration.step_index";
         public const string OrchestrationPattern = "ironhive.orchestration.pattern";
 
         // 오류 속성
@@ -75,51 +68,52 @@ public static class HiveTelemetry
     // 작업 이름 상수
     public static class Operations
     {
-        public const string Chat = "chat";
-        public const string Embeddings = "embeddings";
-        public const string ExecuteTool = "execute_tool";
         public const string AgentInvoke = "invoke_agent";
         /// <summary>An orchestration run (several agents as one workflow); its pattern and steps are the <c>ironhive.orchestration.*</c> attributes.</summary>
         public const string InvokeWorkflow = "invoke_workflow";
     }
 
     // 메트릭 정의
-    private static readonly Histogram<double> _operationDuration = Meter.CreateHistogram<double>(
-        "gen_ai.client.operation.duration",
+    private static readonly Histogram<double> _agentDuration = Meter.CreateHistogram(
+        "gen_ai.invoke_agent.duration",
         "s",
-        "Duration of GenAI operations");
-
-    private static readonly Counter<long> _operationCounter = Meter.CreateCounter<long>(
-        "gen_ai.client.operation.count",
-        "operations",
-        "Number of GenAI operations");
+        "The end-to-end duration of a single in-process agent invocation",
+        advice: new InstrumentAdvice<double>
+        {
+            HistogramBucketBoundaries =
+                [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600, 43200, 86400],
+        });
 
     /// <summary>
-    /// 작업 지속 시간을 기록합니다.
+    /// 에이전트 실행 하나의 시간을 <c>gen_ai.invoke_agent.duration</c> 에 기록합니다. 횟수는 이 히스토그램의 count 이고, 실패는
+    /// <c>error.type</c> 이 있는 기록입니다.
     /// </summary>
-    public static void RecordOperationDuration(
-        string providerName,
-        string model,
-        string operationName,
-        double durationSeconds,
-        bool success)
+    /// <param name="agentName">에이전트 이름.</param>
+    /// <param name="model">에이전트가 요청한 모델.</param>
+    /// <param name="duration">실행 시간.</param>
+    /// <param name="errorType">실패의 종류(예외 형식 이름, 시간 초과는 <see cref="TimeoutErrorType"/>). 성공이면 null.</param>
+    public static void RecordAgentDuration(string agentName, string? model, TimeSpan duration, string? errorType = null)
     {
         var tags = new TagList
         {
-            { Attributes.GenAiProviderName, providerName },
-            { Attributes.GenAiRequestModel, model },
-            { Attributes.GenAiOperationName, operationName },
-            { "success", success }
+            { Attributes.GenAiOperationName, Operations.AgentInvoke },
+            { Attributes.GenAiAgentName, agentName },
         };
+        if (!string.IsNullOrEmpty(model))
+            tags.Add(Attributes.GenAiRequestModel, model);
+        if (errorType is not null)
+            tags.Add(Attributes.ErrorType, errorType);
 
-        _operationDuration.Record(durationSeconds, tags);
-        _operationCounter.Add(1, tags);
+        _agentDuration.Record(duration.TotalSeconds, tags);
     }
+
+    /// <summary>에이전트가 시간 안에 끝나지 않은 실행의 <c>error.type</c>.</summary>
+    public const string TimeoutErrorType = "timeout";
 
     /// <summary>
     /// Agent 호출을 위한 Activity를 시작합니다.
     /// </summary>
-    public static Activity? StartAgentActivity(string agentName, string? description = null)
+    public static Activity? StartAgentActivity(string agentName, string? description = null, string? model = null)
     {
         var activity = ActivitySource.StartActivity(
             $"{Operations.AgentInvoke} {agentName}",
@@ -131,6 +125,8 @@ public static class HiveTelemetry
             activity.SetTag(Attributes.GenAiAgentName, agentName);
             if (description != null)
                 activity.SetTag(Attributes.GenAiAgentDescription, description);
+            if (!string.IsNullOrEmpty(model))
+                activity.SetTag(Attributes.GenAiRequestModel, model);
         }
 
         return activity;
@@ -148,6 +144,7 @@ public static class HiveTelemetry
         if (activity != null)
         {
             activity.SetTag(Attributes.GenAiOperationName, Operations.InvokeWorkflow);
+            activity.SetTag(Attributes.GenAiAgentName, name);
             activity.SetTag(Attributes.OrchestrationName, name);
             activity.SetTag(Attributes.OrchestrationPattern, pattern);
             if (orchestrationId != null)
@@ -175,7 +172,7 @@ public static class HiveTelemetry
         if (model != null)
             activity.SetTag(Attributes.GenAiResponseModel, model);
         if (finishReason != null)
-            activity.SetTag(Attributes.GenAiResponseFinishReasons, finishReason);
+            activity.SetTag(Attributes.GenAiResponseFinishReasons, new[] { finishReason });
         if (inputTokens.HasValue)
             activity.SetTag(Attributes.GenAiUsageInputTokens, inputTokens.Value);
         if (outputTokens.HasValue)

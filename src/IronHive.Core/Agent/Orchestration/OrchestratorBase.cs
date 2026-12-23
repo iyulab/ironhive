@@ -196,7 +196,7 @@ public abstract class OrchestratorBase : IAgentOrchestrator
         var stopwatch = Stopwatch.StartNew();
         var inputMessages = StepOutputs.AsInputFor(agent.Name, ScopeInput(agent, messages), earlierSteps);
 
-        using var activity = HiveTelemetry.StartAgentActivity(agent.Name, agent.Description);
+        using var activity = HiveTelemetry.StartAgentActivity(agent.Name, agent.Description, agent.Model);
 
         try
         {
@@ -208,17 +208,12 @@ public abstract class OrchestratorBase : IAgentOrchestrator
 
             activity.SetResponseInfo(
                 responseId: response.ResponseId,
-                model: agent.Model,
+                model: response.Model,
                 finishReason: response.DoneReason?.ToString(),
                 inputTokens: response.TokenUsage?.InputTokens,
                 outputTokens: response.TokenUsage?.OutputTokens);
 
-            HiveTelemetry.RecordOperationDuration(
-                providerName: agent.Provider,
-                model: agent.Model,
-                operationName: HiveTelemetry.Operations.AgentInvoke,
-                durationSeconds: stopwatch.Elapsed.TotalSeconds,
-                success: true);
+            HiveTelemetry.RecordAgentDuration(agent.Name, agent.Model, stopwatch.Elapsed);
 
             return await CompleteStepAsync(agent, inputMessages, response, stopwatch.Elapsed, cancellationToken)
                 .ConfigureAwait(false);
@@ -227,14 +222,10 @@ public abstract class OrchestratorBase : IAgentOrchestrator
         {
             stopwatch.Stop();
 
-            HiveTelemetry.RecordOperationDuration(
-                providerName: agent.Provider,
-                model: agent.Model,
-                operationName: HiveTelemetry.Operations.AgentInvoke,
-                durationSeconds: stopwatch.Elapsed.TotalSeconds,
-                success: false);
+            HiveTelemetry.RecordAgentDuration(agent.Name, agent.Model, stopwatch.Elapsed, HiveTelemetry.TimeoutErrorType);
 
             var timedOut = TimedOutStep(agent, inputMessages, stopwatch.Elapsed);
+            activity?.SetTag(HiveTelemetry.Attributes.ErrorType, HiveTelemetry.TimeoutErrorType);
             activity?.SetStatus(ActivityStatusCode.Error, timedOut.Error);
             return timedOut;
         }
@@ -247,12 +238,7 @@ public abstract class OrchestratorBase : IAgentOrchestrator
             stopwatch.Stop();
 
             activity.SetError(ex);
-            HiveTelemetry.RecordOperationDuration(
-                providerName: agent.Provider,
-                model: agent.Model,
-                operationName: HiveTelemetry.Operations.AgentInvoke,
-                durationSeconds: stopwatch.Elapsed.TotalSeconds,
-                success: false);
+            HiveTelemetry.RecordAgentDuration(agent.Name, agent.Model, stopwatch.Elapsed, ex.GetType().FullName);
 
             return FailedStep(agent, inputMessages, stopwatch.Elapsed, ex);
         }
@@ -415,22 +401,49 @@ public abstract class OrchestratorBase : IAgentOrchestrator
         IEnumerable<Message> messages,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        using var activity = HiveTelemetry.StartAgentActivity(agent.Name, agent.Description);
+        using var activity = HiveTelemetry.StartAgentActivity(agent.Name, agent.Description, agent.Model);
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(Options.AgentTimeout);
 
-        await foreach (var chunk in InvokeStreamingWithMiddlewaresAsync(agent, messages, cts.Token).ConfigureAwait(false))
+        var stopwatch = Stopwatch.StartNew();
+        await using var chunks = InvokeStreamingWithMiddlewaresAsync(agent, messages, cts.Token).GetAsyncEnumerator(cts.Token);
+        while (true)
         {
-            yield return chunk;
+            try
+            {
+                if (!await chunks.MoveNextAsync().ConfigureAwait(false))
+                    break;
+            }
+            catch (Exception ex)
+            {
+                // The caller's cancellation is not the agent failing; its own time limit is.
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    var timedOut = ex is OperationCanceledException;
+                    activity.SetError(ex);
+                    if (timedOut)
+                        activity?.SetTag(HiveTelemetry.Attributes.ErrorType, HiveTelemetry.TimeoutErrorType);
+                    HiveTelemetry.RecordAgentDuration(
+                        agent.Name, agent.Model, stopwatch.Elapsed, timedOut ? HiveTelemetry.TimeoutErrorType : ex.GetType().FullName);
+                }
+                throw;
+            }
+
+            if (chunks.Current is StreamingMessageDoneResponse done)
+            {
+                activity.SetResponseInfo(
+                    responseId: done.ResponseId,
+                    model: done.Model,
+                    finishReason: done.DoneReason?.ToString(),
+                    inputTokens: done.TokenUsage?.InputTokens,
+                    outputTokens: done.TokenUsage?.OutputTokens);
+            }
+
+            yield return chunks.Current;
         }
 
-        HiveTelemetry.RecordOperationDuration(
-            providerName: agent.Provider,
-            model: agent.Model,
-            operationName: HiveTelemetry.Operations.AgentInvoke,
-            durationSeconds: 0, // 스트리밍은 정확한 시간 측정이 어려움
-            success: true);
+        HiveTelemetry.RecordAgentDuration(agent.Name, agent.Model, stopwatch.Elapsed);
     }
 
     /// <summary>

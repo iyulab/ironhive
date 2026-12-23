@@ -46,6 +46,18 @@ public sealed class HiveTelemetryTests : IDisposable
     }
 
     [Fact]
+    public void Finish_reasons_are_an_array()
+    {
+        using var activity = HiveTelemetry.StartAgentActivity("writer", model: "m-1")!;
+
+        activity.SetResponseInfo("r", "m-1-2026", "EndTurn", 3, 4);
+
+        activity.GetTagItem("gen_ai.response.finish_reasons").Should().BeOfType<string[]>().Which.Should().Equal("EndTurn");
+        activity.GetTagItem("gen_ai.request.model").Should().Be("m-1");
+        activity.GetTagItem("gen_ai.response.model").Should().Be("m-1-2026");
+    }
+
+    [Fact]
     public void An_agent_span_is_invoke_agent()
     {
         using var activity = HiveTelemetry.StartAgentActivity("writer")!;
