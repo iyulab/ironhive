@@ -204,7 +204,7 @@ provider 가 멀티턴 연속성을 위해 붙이는 **서명**은 두 자리로
 실은 빈 조각), `ToChatResponse` 가 그 조각들을 한 블록으로 합친다 — `ProtectedData` 는 합쳐도 남고 블록 경계를 가른다.
 `AdditionalProperties` 는 합칠 때 첫 조각 것만 남으므로 서명을 거기 두면 사라진다(0.32.0 이전 결함).
 가려진 추론(Anthropic `redacted_thinking`)은 빈 텍스트 + `ProtectedData` 원문 + `AdditionalProperties[ChatClientAdapter.RedactedReasoningKey] = true`
-로 나간다. Anthropic 번역은 서명 없는 thinking 블록을 재전송하지 않는다(API 가 요청 전체를 거절하고, 블록이 없는 턴은 받는다).
+로 나간다. Anthropic 번역은 서명 있는 블록을 모든 메시지에서 그대로 되돌려 보내고, 서명 없는 thinking 블록은 재전송하지 않는다(API 가 요청 전체를 거절하고, 블록이 없는 턴은 받는다).
 `AdditionalProperties["IndexThinking.ThinkingContent"]` 는 그것을 읽는 소비자를 위해 그대로 남는다. 히스토리를 자체 형식으로
 저장했다가 되살리는 소비자는 `ProtectedData` 와 위 두 `AdditionalProperties` 항목을 함께 보존해야 서명이 살아남는다.
 

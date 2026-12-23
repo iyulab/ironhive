@@ -5,6 +5,17 @@ changes are expected and used freely for structural correctness.
 
 ## [Unreleased]
 
+### Changed
+- **Breaking: the Anthropic provider sends every signed thinking block back, in every assistant message and where it was.** It kept only those at the start of the last message, so each
+  round of a tool loop took the previous round's thinking out of the history: the prompt cache missed from there on and the model lost that reasoning. Requests of long conversations now
+  count more input tokens, mostly read from the cache. **Migration**: none in code; a caller that budgets the context itself counts the thinking of earlier messages.
+- **Thinking a model no longer accepts is dropped block by block.** When Claude refuses a block because the system prompt, the tools or an earlier message changed, the provider asks the API
+  to drop only such blocks (`block_binding: drop_block`) and keeps the rest; it used to leave out all of it. The warning `thinking_history_dropped` still says so.
+
+### Fixed
+- **A conversation begun with another provider goes on with Claude.** Reasoning signed by the other provider is a 400 «Invalid `signature` in `thinking` block» wherever it stands; it is
+  now left out, and the model's own thinking is kept.
+
 ## 0.87.0 — 2026-12-22
 
 ### Added

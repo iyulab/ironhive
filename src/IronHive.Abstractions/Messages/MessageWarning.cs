@@ -57,14 +57,15 @@ public sealed record MessageWarning(string Code, string Message)
             "so the reply is not held to that format.");
 
     /// <summary>
-    /// 진행 중인 도구 턴의 사고 블록을 빼고 요청을 보냈습니다 — 모델이 그 사고를 한 뒤에 앞부분(시스템 프롬프트 · 도구 목록 · 이전 메시지)이
-    /// 바뀌어 공급자가 블록을 받지 않습니다. 답은 정상이지만 모델은 그 추론을 다시 읽지 못합니다. 앞부분을 그대로 두면 생기지 않습니다.
+    /// 대화의 앞선 사고 블록 일부를 빼고 요청했습니다 — 모델이 그 사고를 한 뒤에 앞부분(시스템 프롬프트 · 도구 목록 · 이전 메시지)이
+    /// 바뀌었거나, 다른 공급자가 만든 사고라서 받지 않습니다. 답은 정상이지만 모델은 그 추론을 다시 읽지 못합니다. 앞부분을 그대로 두면
+    /// 자기 사고는 남습니다.
     /// </summary>
     /// <param name="model">요청한 모델.</param>
     public static MessageWarning ThinkingHistoryDropped(string model) =>
         new(MessageWarningCodes.ThinkingHistoryDropped,
-            $"The model '{model}' refused the earlier thinking of this tool turn because the system prompt, the tools or an earlier message " +
-            "changed after it was produced: the request was sent without that thinking. Keep them unchanged during a tool loop to keep it.");
+            $"The model '{model}' does not take some earlier thinking of this conversation: the system prompt, the tools or an earlier message " +
+            "changed after it was produced, or another provider produced it. The model answered without that thinking. Keep them unchanged during a conversation to keep it.");
 
     /// <summary>
     /// <see cref="SamplingParametersNotApplied"/> 의 조건 — 생각(추론)하는 요청은 샘플링 값을 받지 않습니다

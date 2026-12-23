@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -81,6 +82,31 @@ internal static partial class AnthropicExceptionMapper
         => exception.StatusCode == System.Net.HttpStatusCode.BadRequest
            && ReadError(exception) is var (_, _, message, _)
            && message.Contains("block is bound to a different conversation", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether the API refused a thinking block as not its own: the signature (or redacted data) does not verify at all.</summary>
+    public static bool IsThinkingSignatureInvalid(AnthropicApiException exception)
+        => exception.StatusCode == System.Net.HttpStatusCode.BadRequest
+           && ReadError(exception) is var (_, _, message, _)
+           && message.Contains("Invalid `", StringComparison.OrdinalIgnoreCase)
+           && message.Contains("thinking` block", StringComparison.OrdinalIgnoreCase)
+           && !IsThinkingBoundToOtherContent(exception);
+
+    /// <summary>Whether the endpoint does not take <c>thinking.block_binding</c> or the beta it needs.</summary>
+    public static bool IsBlockBindingRefused(AnthropicApiException exception)
+        => exception.StatusCode == System.Net.HttpStatusCode.BadRequest
+           && ReadError(exception) is var (_, _, message, _)
+           && (message.Contains("block_binding", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("anthropic-beta", StringComparison.OrdinalIgnoreCase)
+               || message.Contains("beta flag", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The block an error names (<c>messages.3.content.0: ...</c>), or null when it names none.</summary>
+    public static (int Message, int Block)? RefusedBlock(AnthropicApiException exception)
+        => ReadError(exception) is var (_, _, message, _) && BlockPath().Match(message) is { Success: true } path
+            ? (int.Parse(path.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(path.Groups[2].Value, CultureInfo.InvariantCulture))
+            : null;
+
+    [GeneratedRegex(@"^messages\.(\d{1,6})\.content\.(\d{1,6})\b", RegexOptions.CultureInvariant)]
+    private static partial Regex BlockPath();
 
     /// <summary>
     /// The error body, type and sentence of an Anthropic error, wherever it arrived: an HTTP error

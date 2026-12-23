@@ -1,8 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
-using System.Text;
 using Anthropic;
 using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
@@ -27,11 +25,14 @@ public class AnthropicMessageGenerator : IMessageGenerator
     // Extended thinking's minimum budget_tokens (vendor docs, "budget_tokens ... minimum is 1,024").
     private const int AnthropicMinThinkingBudget = 1_024;
 
+    // The beta that `thinking.block_binding` needs; without the header the field is a 400.
+    private const string ThinkingBindingBeta = "thinking-binding-controls-2026-08-01";
+
     private readonly IAnthropicClient _client;
     private readonly IReadOnlyDictionary<string, AnthropicModelCapabilities>? _capabilityOverrides;
     private readonly TimeSpan _streamIdleTimeout = System.Threading.Timeout.InfiniteTimeSpan;
     private readonly AnthropicPromptCaching _promptCaching = AnthropicPromptCaching.FiveMinutes;
-    private readonly UnboundThinking _unboundThinking = new();
+    private readonly RefusedThinking _refusedThinking = new();
 
     public AnthropicMessageGenerator(string apiKey)
         : this(new AnthropicConfig { ApiKey = apiKey })
@@ -355,36 +356,59 @@ public class AnthropicMessageGenerator : IMessageGenerator
     }
 
     /// <summary>
-    /// Sends a request with the thinking of its open tool turn, and once more without it when the API answers that the thinking
-    /// is bound to other content. Claude 5.1 and later record in a thinking block's signature what came before it (system prompt,
-    /// tools, earlier messages) and refuse the block once any of that changed - which a tool loop does by itself: a tool set
-    /// that grows or is withdrawn between rounds, earlier results shortened, a tool call required in the first round only.
-    /// The answer to the request without it says so (<see cref="MessageWarning.ThinkingHistoryDropped"/>). A block refused once
-    /// is refused again behind the same prompt and tools, so those requests leave it out from the start.
+    /// Sends a request with every thinking block of its conversation, and again with less when the API refuses one. The history
+    /// stays append-only that way (what was cached keeps being read) and the model keeps its reasoning; what a model does not
+    /// use, the API leaves out by itself. Two refusals are answered here:
+    /// <list type="bullet">
+    /// <item>The block is bound to other content. Claude 5.1 and later record in a block's signature what came before it (system
+    /// prompt, tools, earlier messages) and some of them refuse it once any of that changed - which a tool loop does by itself: a
+    /// tool set that grows, earlier results shortened, a call required in the first round only. The API is then asked to drop the
+    /// blocks this applies to and to keep the others, from the start for the rest of that conversation, and the answer says so
+    /// (<see cref="MessageWarning.ThinkingHistoryDropped"/>).</item>
+    /// <item>The signature is not Anthropic's: the conversation was begun with another provider, whose reasoning carries a value of
+    /// its own in the same place. Those blocks are left out and remembered.</item>
+    /// </list>
     /// </summary>
     private async Task<T> SendAsync<T>(
-        MessageGenerationRequest request, List<MessageWarning>? warnings, Func<bool, List<MessageWarning>?, Task<T>> send)
+        MessageGenerationRequest request, List<MessageWarning>? warnings, Func<ThinkingReplay, List<MessageWarning>?, Task<T>> send)
     {
-        var thinking = ReplayedThinking(request);
-        if (thinking is null)
-            return await send(true, warnings);
+        var conversation = ReplayedConversation(request);
+        if (conversation is null)
+            return await send(new ThinkingReplay(), warnings);
 
-        if (!_unboundThinking.Contains(thinking))
+        // What this call has learned is kept here as well: the shared memory forgets, and other requests write to it, while every
+        // refusal has to leave less to send for this to end.
+        var mode = _refusedThinking.ModeOf(conversation);
+        var foreign = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
         {
+            var replay = new ThinkingReplay { Mode = mode, LeftOut = id => foreign.Contains(id) || _refusedThinking.IsForeign(id) };
             try
             {
-                return await send(true, warnings);
+                var response = await send(replay, warnings);
+                if (foreign.Count > 0 || replay.Mode != ThinkingReplayMode.Whole)
+                    warnings?.Add(MessageWarning.ThinkingHistoryDropped(request.Model));
+                return response;
             }
-            catch (AnthropicApiException ex) when (AnthropicExceptionMapper.IsThinkingBoundToOtherContent(ex))
+            catch (AnthropicApiException ex) when (AnthropicExceptionMapper.IsThinkingBoundToOtherContent(ex) && replay.Mode != ThinkingReplayMode.None)
             {
-                _unboundThinking.Add(thinking);
-                warnings?.Clear(); // the second translation reports the same adjustments again
+                mode = replay.Mode == ThinkingReplayMode.Whole ? ThinkingReplayMode.DropMismatched : ThinkingReplayMode.None;
+                _refusedThinking.SetMode(conversation, mode);
             }
-        }
+            catch (AnthropicApiException ex) when (replay.Mode == ThinkingReplayMode.DropMismatched && AnthropicExceptionMapper.IsBlockBindingRefused(ex))
+            {
+                // An endpoint that does not take the setting (a gateway, a platform without that beta).
+                mode = ThinkingReplayMode.None;
+                _refusedThinking.SetMode(conversation, mode);
+            }
+            catch (AnthropicApiException ex) when (replay.Sent.Count > 0 && AnthropicExceptionMapper.IsThinkingSignatureInvalid(ex))
+            {
+                foreign.UnionWith(replay.RefusedAt(AnthropicExceptionMapper.RefusedBlock(ex)));
+                _refusedThinking.AddForeign(foreign);
+            }
 
-        var response = await send(false, warnings);
-        warnings?.Add(MessageWarning.ThinkingHistoryDropped(request.Model));
-        return response;
+            warnings?.Clear(); // the next translation reports the same adjustments again
+        }
     }
 
     // The same for a stream: the refusal is the HTTP answer, so it arrives before the first event and nothing has been
@@ -418,68 +442,35 @@ public class AnthropicMessageGenerator : IMessageGenerator
     }
 
     /// <summary>
-    /// What identifies the thinking <see cref="ToMessageCreateParams"/> sends back for this request - the first block of the
-    /// open tool turn - together with the prompt and tools in front of it, or null when it sends none. The prefix belongs to it: a
-    /// side request about the same turn (a token count, a summary) with another prompt is refused where the turn's own is not.
+    /// What identifies a conversation whose thinking <see cref="ToMessageCreateParams"/> sends back - its first signed block -
+    /// together with the prompt and tools in front of it, or null when it holds none. The prefix belongs to it: a side request about
+    /// the same conversation (a token count, a summary) with another prompt is refused where the conversation's own is not. The
+    /// per-request instructions do not: they change from one request to the next, and each change would be refused anew.
     /// </summary>
-    private static string? ReplayedThinking(MessageGenerationRequest request)
+    private static string? ReplayedConversation(MessageGenerationRequest request)
     {
-        if (request.ThinkingEffort == MessageThinkingEffort.None
-            || request.Messages.LastOrDefault() is not { Role: IronHiveMessageRole.Assistant } turn)
-            return null;
-
-        var block = turn.GroupContentByToolBoundary().FirstOrDefault()?
+        var block = request.Messages
+            .Where(m => m.Role == IronHiveMessageRole.Assistant)
+            .SelectMany(m => m.Content)
             .OfType<ThinkingMessageContent>()
-            .Select(t => t.Format == ThinkingFormat.Secure ? t.Value : t.Signature)
-            .FirstOrDefault(id => !string.IsNullOrEmpty(id));
+            .Select(ThinkingReplay.IdOf)
+            .FirstOrDefault(id => id is not null);
         if (block is null)
             return null;
 
         var choice = request.ToolChoice is FunctionToolChoice named ? string.Join(',', named.Names) : request.ToolChoice?.GetType().Name;
         var tools = request.Tools?.Select(t => t.UniqueName + "\u0001" + t.Description) ?? [];
-        return string.Join('\0', [block, request.Model, request.System, request.Instructions, choice, .. tools]);
-    }
-
-    /// <summary>The thinking blocks the API has refused as bound to other content; the oldest are forgotten.</summary>
-    private sealed class UnboundThinking
-    {
-        private const int Capacity = 256;
-        private readonly Lock _lock = new();
-        private readonly HashSet<string> _known = new(StringComparer.Ordinal);
-        private readonly Queue<string> _order = new();
-
-        public bool Contains(string thinking)
-        {
-            lock (_lock)
-                return _known.Contains(Key(thinking));
-        }
-
-        public void Add(string thinking)
-        {
-            lock (_lock)
-            {
-                var key = Key(thinking);
-                if (!_known.Add(key))
-                    return;
-                _order.Enqueue(key);
-                if (_order.Count > Capacity)
-                    _known.Remove(_order.Dequeue());
-            }
-        }
-
-        // A signature can be several kilobytes long; its hash is enough to recognise it.
-        private static string Key(string thinking)
-            => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(thinking)));
+        return string.Join('\0', [block, request.Model, request.System, choice, .. tools]);
     }
 
     /// <summary>
     /// The count-tokens request for what <see cref="ToMessageCreateParams"/> would send — same model, messages,
     /// system prompt, tools, thinking and output config.
     /// </summary>
-    internal MessageCountTokensParams ToMessageCountTokensParams(MessageGenerationRequest request, bool replayThinking = true)
+    internal MessageCountTokensParams ToMessageCountTokensParams(MessageGenerationRequest request, ThinkingReplay? replay = null)
     {
-        var createParams = ToMessageCreateParams(request, replayThinking: replayThinking);
-        return new MessageCountTokensParams
+        var createParams = ToMessageCreateParams(request, replay: replay);
+        var count = new MessageCountTokensParams
         {
             Model = createParams.Model,
             Messages = createParams.Messages,
@@ -496,6 +487,9 @@ public class AnthropicMessageGenerator : IMessageGenerator
             Thinking = createParams.Thinking,
             OutputConfig = createParams.OutputConfig,
         };
+        return createParams.RawHeaderData.ContainsKey("anthropic-beta")
+            ? MessageCountTokensParams.FromRawUnchecked(WithBindingBeta(count.RawHeaderData), count.RawQueryData, count.RawBodyData)
+            : count;
     }
 
     /// <summary>
@@ -504,13 +498,21 @@ public class AnthropicMessageGenerator : IMessageGenerator
     // Internal so that the request translation can be asserted without a network: the model-generation
     // policy (AnthropicModelCapabilities) decides what reaches the wire, and that is what the facts check.
     internal MessageCreateParams ToMessageCreateParams(
-        MessageGenerationRequest request, List<MessageWarning>? warnings = null, bool replayThinking = true)
+        MessageGenerationRequest request, List<MessageWarning>? warnings = null, ThinkingReplay? replay = null)
     {
         var capabilities = AnthropicModelCapabilities.Resolve(request.Model, _capabilityOverrides);
+
+        replay ??= new ThinkingReplay();
+        // block_binding goes with thinking that is on; without it the only way past the refusal is to leave the thinking out.
+        var dropMismatched = replay.Mode == ThinkingReplayMode.DropMismatched && TakesBlockBinding(request, capabilities);
+        var replaysThinking = replay.Mode == ThinkingReplayMode.Whole || dropMismatched;
+        var openTurn = request.Messages.Select((m, i) => m.Role == IronHiveMessageRole.User ? i + 1 : 0).DefaultIfEmpty(0).Max();
+        var position = -1;
 
         var messages = new List<MessageParam>();
         foreach (var message in request.Messages)
         {
+            position++;
             // 사용자 메시지
             if (message is { Role: IronHiveMessageRole.User } user)
             {
@@ -554,49 +556,22 @@ public class AnthropicMessageGenerator : IMessageGenerator
                     var assistantBlocks = new List<ContentBlockParam>();
                     var userBlocks = new List<ContentBlockParam>();
 
-                    // 추론 모델은 툴 사용 시나리오에서
-                    // ToolUseMessageContent 이전에 반드시 추론 메시지가 존재해야 합니다.
-                    var isLastMessage = message == request.Messages.Last();
-                    var isFirstGroup = group == groups.First();
-                    if (replayThinking && isLastMessage && isFirstGroup && request.ThinkingEffort != MessageThinkingEffort.None)
-                    {
-                        foreach (var thinkingItem in group.OfType<ThinkingMessageContent>())
-                        {
-                            if (thinkingItem.Format == ThinkingFormat.Secure)
-                            {
-                                if (string.IsNullOrEmpty(thinkingItem.Value))
-                                    continue;
-
-                                assistantBlocks.Add(new RedactedThinkingBlockParam
-                                {
-                                    Data = thinkingItem.Value,
-                                });
-                            }
-                            else
-                            {
-                                // The API verifies a replayed thinking block by its signature: without one it
-                                // refuses the whole request (400 "each thinking block must contain thinking" when
-                                // the text is empty too — the omitted-display default of Claude 5). Such a block
-                                // is not Anthropic's own (another provider's reasoning, or a signature lost in
-                                // transit), and a turn without it is accepted, so it is left out.
-                                if (string.IsNullOrEmpty(thinkingItem.Signature))
-                                    continue;
-
-                                assistantBlocks.Add(new ThinkingBlockParam
-                                {
-                                    Signature = thinkingItem.Signature,
-                                    Thinking = thinkingItem.Value ?? string.Empty
-                                });
-                            }
-                        }
-                    }
-
                     foreach (var content in group)
                     {
                         // 추론 메시지
-                        if (content is ThinkingMessageContent)
+                        // Every signed block goes back where it was, in every message: dropping one from an earlier message
+                        // rewrites the history (the cache misses from there on) and takes the model's reasoning away.
+                        // The API verifies a block by its signature and refuses the whole request without one, while it
+                        // accepts a turn without the block; such a block is not Anthropic's own and is left out.
+                        if (content is ThinkingMessageContent thought)
                         {
-                            continue;
+                            if (!replaysThinking || ThinkingReplay.IdOf(thought) is not { } id || replay.LeftOut(id))
+                                continue;
+
+                            replay.Sent.Add(new(messages.Count, assistantBlocks.Count, id, InOpenTurn: position >= openTurn));
+                            assistantBlocks.Add(thought.Format == ThinkingFormat.Secure
+                                ? new RedactedThinkingBlockParam { Data = id }
+                                : new ThinkingBlockParam { Signature = id, Thinking = thought.Value ?? string.Empty });
                         }
                         // 텍스트 메시지
                         else if (content is TextMessageContent text)
@@ -864,8 +839,38 @@ public class AnthropicMessageGenerator : IMessageGenerator
             },
         };
 
-        return WithSamplingParameters(built, request, capabilities, warnings);
+        built = WithSamplingParameters(built, request, capabilities, warnings);
+        return dropMismatched && replay.Sent.Count > 0 ? WithMismatchedThinkingDropped(built) : built;
     }
+
+    // Only models that think adaptively bind their thinking, and the setting is a 400 next to `disabled` and `between_tools`.
+    private static bool TakesBlockBinding(MessageGenerationRequest request, AnthropicModelCapabilities capabilities)
+        => capabilities.ThinkingStyle == AnthropicThinkingStyle.Adaptive
+           && !(request.ThinkingEffort is MessageThinkingEffort.None
+                && capabilities.ThinkingOffStyle is AnthropicThinkingOffStyle.Disabled or AnthropicThinkingOffStyle.BetweenTools);
+
+    /// <summary>
+    /// Asks the API to drop the thinking blocks whose earlier content changed instead of refusing the request. The setting is
+    /// in beta and the SDK's typed (non-beta) request has no member for it: it is added to the raw body.
+    /// </summary>
+    private static MessageCreateParams WithMismatchedThinkingDropped(MessageCreateParams built)
+    {
+        var body = new Dictionary<string, JsonElement>(built.RawBodyData, StringComparer.Ordinal);
+        // Left out, thinking is adaptive on every model that binds its blocks; naming it changes nothing.
+        var thinking = body.TryGetValue("thinking", out var sent) && sent.ValueKind == JsonValueKind.Object
+            ? JsonObject.Create(sent)!
+            : new JsonObject { ["type"] = "adaptive" };
+        thinking["block_binding"] = new JsonObject { ["prefix_mismatch_behavior"] = "drop_block" };
+        body["thinking"] = JsonSerializer.SerializeToElement(thinking);
+
+        return MessageCreateParams.FromRawUnchecked(
+            rawHeaderData: WithBindingBeta(built.RawHeaderData),
+            rawQueryData: built.RawQueryData,
+            rawBodyData: body);
+    }
+
+    private static Dictionary<string, JsonElement> WithBindingBeta(IReadOnlyDictionary<string, JsonElement> headers)
+        => new(headers, StringComparer.OrdinalIgnoreCase) { ["anthropic-beta"] = JsonSerializer.SerializeToElement(ThinkingBindingBeta) };
 
     /// <summary>
     /// The caller's <c>temperature</c> / <c>top_p</c> / <c>top_k</c> where a consumer row says the endpoint takes them
