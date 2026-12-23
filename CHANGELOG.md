@@ -3,7 +3,7 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
-## [Unreleased]
+## 0.88.0 — 2026-12-23
 
 ### Changed
 - **Breaking: the Anthropic provider sends every signed thinking block back, in every assistant message and where it was.** It kept only those at the start of the last message, so each
