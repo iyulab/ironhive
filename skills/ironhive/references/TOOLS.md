@@ -236,20 +236,24 @@ once the budget is spent it requests `ToolChoice.None`. Text only; buffered and 
 
 Calls to a tool with `RequiresApproval = true` come back as a `ToolMessageContent` with
 `IsApproved = false`. `MessageService` does not run unapproved calls; it ends the loop and returns
-the assistant message with the pending call. To continue, set `IsApproved = true` on the calls you
-approve, append that assistant message to `Messages`, and call again — the next call runs the
-approved tools before generating.
+the assistant message with the pending call. To continue, settle every pending call — `IsApproved = true`
+on the ones you approve, a failed `Output` on the ones you refuse — append that assistant message to
+`Messages`, and call again: the next call runs the approved tools before generating. A refused call without
+an `Output` reaches the model as an empty result and keeps ending the loop.
 
 ```csharp
 var response = await hive.Messages.GenerateMessageAsync(request);
 
-var pending = response.Message?.Content.OfType<ToolMessageContent>().Where(t => !t.IsApproved).ToList() ?? [];
+var pending = response.Message?.Content.OfType<ToolMessageContent>().Where(t => !t.IsApproved && !t.IsCompleted).ToList() ?? [];
 if (pending.Count > 0)
 {
     foreach (var call in pending)
     {
         Console.Write($"Approve {call.Name}({call.Input})? [y/n]: ");
-        call.IsApproved = Console.ReadLine() == "y";
+        if (Console.ReadLine() == "y")
+            call.IsApproved = true;
+        else
+            call.Output = ToolOutput.Failure("The user refused this call.");
     }
     request.Messages.Add(response.Message!);
     response = await hive.Messages.GenerateMessageAsync(request);

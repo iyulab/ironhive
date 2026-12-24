@@ -36,6 +36,32 @@ public class AIToolAdapterTests
     }
 
     [Fact]
+    public void RequiresApproval_FunctionMarkedApprovalRequired_KeepsTheMark()
+    {
+        var marked = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() => "gone", name: "delete_all"));
+
+        new AIToolAdapter(marked).RequiresApproval.Should().BeTrue();
+        new AIToolAdapter(new RenamedFunction(marked)).RequiresApproval.Should()
+            .BeTrue("a wrapper around the marked function does not lift the mark");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RequiresApproval_StatedByTheCaller_WinsOverTheMark(bool requiresApproval)
+    {
+        var plain = AIFunctionFactory.Create(() => "ok", name: "plain");
+
+        new AIToolAdapter(plain, requiresApproval).RequiresApproval.Should().Be(requiresApproval);
+        new AIToolAdapter(new ApprovalRequiredAIFunction(plain), requiresApproval).RequiresApproval.Should().Be(requiresApproval);
+    }
+
+    private sealed class RenamedFunction(AIFunction inner) : DelegatingAIFunction(inner)
+    {
+        public override string Name => "renamed";
+    }
+
+    [Fact]
     public async Task InvokeAsync_ExecutableAIFunction_ReturnsSuccessWithResult()
     {
         var function = AIFunctionFactory.Create(

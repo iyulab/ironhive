@@ -483,6 +483,53 @@ public class MessageServiceStreamingEquivalenceTests
         AssertSameResult(buffered, streamed);
     }
 
+    // Refusing a held call = giving it a failed output. It is settled then: the call beside it runs, the model answers,
+    // and a tool the model asks for afterwards runs too.
+    [Fact]
+    public async Task ResumingWithARefusedCall_GoesOnThroughLaterToolCalls()
+    {
+        Turn[] turns =
+        [
+            new("r1", MessageDoneReason.ToolCall, 10, 4, [new Part.Tool("call-3", "echo", "{}")]),
+            new("r2", MessageDoneReason.EndTurn, 5, 1, [new Part.Text("done")]),
+        ];
+
+        MessageRequest Request() => new()
+        {
+            Provider = Provider,
+            Model = Model,
+            Messages =
+            [
+                Message.User("run it"),
+                new Message
+                {
+                    Role = MessageRole.Assistant,
+                    Content =
+                    [
+                        new ToolMessageContent { Id = "call-1", Name = "echo", Input = "{}", IsApproved = true },
+                        new ToolMessageContent
+                        {
+                            Id = "call-2", Name = "echo", Input = "{}", IsApproved = false,
+                            Output = ToolOutput.Failure("The user refused this call."),
+                        },
+                    ],
+                },
+            ],
+            Tools = new ToolCollection([new EchoTool()]),
+        };
+
+        var buffered = await RunBufferedAsync(turns, Request());
+        var streamed = await RunStreamingAsync(turns, Request());
+
+        buffered.Generator.Calls.Should().Be(2, "the call the model made after the refusal has to run and be answered");
+        buffered.Result.Message!.Content.OfType<ToolMessageContent>().Select(t => OutputOf(t.Output)).Should().SatisfyRespectively(
+            o => o.Should().StartWith("True:"),
+            o => o.Should().StartWith("False:").And.Contain("refused"),
+            o => o.Should().StartWith("True:"));
+
+        AssertSameResult(buffered, streamed);
+    }
+
     public static TheoryData<MessageDoneReason, bool> TerminalWithoutATool => new()
     {
         { MessageDoneReason.MaxTokens, false }, // thinking only: the next request would be identical

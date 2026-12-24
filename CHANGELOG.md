@@ -3,6 +3,21 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## [Unreleased]
+
+### Changed
+- **Breaking: `AIToolAdapter` keeps the approval mark of the tool it wraps.** A function marked `ApprovalRequiredAIFunction`, also inside another wrapper, reported `RequiresApproval = false`
+  and ran without asking when IronHive runs the tool loop (`IHiveService.Messages`, agents). It now comes back as a pending call, like any other tool that needs approval.
+  **Migration**: settle the pending call and call again (docs/TOOLS.md, «승인이 필요한 도구»), or pass `requiresApproval: false` if your own code already asked.
+
+### Added
+- **`new AIToolAdapter(tool, requiresApproval)`** states the answer for a tool that carries no mark. Use `true` for the `McpClientTool` of a server you do not control; without it such a tool
+  runs without asking.
+
+### Fixed
+- **After you refuse a pending tool call, the loop goes on.** A held call given a failed `Output` and left `IsApproved = false` ended every later turn, so a tool the model asked for next never
+  ran. The documented snippet now refuses a call this way; it used to leave it without an output, which the model read as an empty result.
+
 ## 0.88.0 — 2026-12-23
 
 ### Changed

@@ -18,9 +18,24 @@ public sealed class AIToolAdapter : ITool
 {
     private readonly AITool _aiTool;
 
+    /// <summary>
+    /// 도구를 감쌉니다. <see cref="ApprovalRequiredAIFunction"/>(다른 래퍼 안에 있는 경우 포함)이면 승인이 필요한
+    /// 도구가 되고, 표시가 없으면 승인 없이 실행됩니다. 표시가 없는 도구 가운데 승인을 받을 것
+    /// (예: 바깥 MCP 서버의 <c>McpClientTool</c>)은 <see cref="AIToolAdapter(AITool, bool)"/>로 정합니다.
+    /// </summary>
     public AIToolAdapter(AITool aiTool)
     {
         _aiTool = aiTool ?? throw new ArgumentNullException(nameof(aiTool));
+        RequiresApproval = aiTool.GetService<ApprovalRequiredAIFunction>() is not null;
+    }
+
+    /// <summary>
+    /// 도구를 감싸고 승인이 필요한지를 호출자가 정합니다. 도구 자신의 표시보다 이 값이 앞섭니다.
+    /// </summary>
+    public AIToolAdapter(AITool aiTool, bool requiresApproval)
+    {
+        _aiTool = aiTool ?? throw new ArgumentNullException(nameof(aiTool));
+        RequiresApproval = requiresApproval;
     }
 
     public string UniqueName => _aiTool.Name;
@@ -29,7 +44,8 @@ public sealed class AIToolAdapter : ITool
 
     public object? Parameters => _aiTool is AIFunctionDeclaration decl ? decl.JsonSchema : null;
 
-    public bool RequiresApproval => false;
+    /// <inheritdoc />
+    public bool RequiresApproval { get; }
 
     public async Task<ToolOutput> InvokeAsync(ToolInput input, CancellationToken cancellationToken = default)
     {

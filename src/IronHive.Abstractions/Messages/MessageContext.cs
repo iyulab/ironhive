@@ -124,6 +124,7 @@ public class MessageContext
             return false;
 
         var tools = CurrentMessage?.Content.OfType<ToolMessageContent>().ToList() ?? [];
-        return tools.All(t => t.IsApproved) && tools.Any(t => !t.IsCompleted);
+        // A held call that was refused carries its output (a failure) and is settled; only one still waiting for the caller holds the loop.
+        return tools.All(t => t.IsApproved || t.IsCompleted) && tools.Any(t => !t.IsCompleted);
     }
 }

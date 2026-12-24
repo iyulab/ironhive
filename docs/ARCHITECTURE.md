@@ -165,8 +165,9 @@ var chatClient = hive.Messages.Generators.GetOrFirstValue("openai")
 var embedder = hive.Embeddings.Generators.GetOrFirstValue("openai")
     .AsEmbeddingGenerator("text-embedding-3-small", "openai");
 
-// M.E.AI AITool(예: MCP McpClientTool) → IronHive ITool — 실행까지 위임한다
-var tool = new AIToolAdapter(mcpClientTool);
+// M.E.AI AITool(예: MCP McpClientTool) → IronHive ITool — 실행까지 위임한다.
+// ApprovalRequiredAIFunction 은 승인 필요로 남고, 표시가 없는 도구는 여기서 정하지 않으면 묻지 않고 실행된다.
+var tool = new AIToolAdapter(mcpClientTool, requiresApproval: true);
 ```
 
 `IChatClient` 브리지는 M.E.AI의 도구 결과(`FunctionResultContent`)를 구조를 유지한 채 `ToolOutput`으로 옮긴다 —

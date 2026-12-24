@@ -289,8 +289,9 @@ var chatClient = hive.Messages.Generators.GetOrFirstValue("openai")
 var embedder = hive.Embeddings.Generators.GetOrFirstValue("openai")
     .AsEmbeddingGenerator("text-embedding-3-small", "openai");
 
-// Wrap an AITool (e.g. an MCP McpClientTool) as an IronHive ITool — InvokeAsync executes it
-var tool = new AIToolAdapter(mcpClientTool);
+// Wrap an AITool (e.g. an MCP McpClientTool) as an IronHive ITool — InvokeAsync executes it.
+// An ApprovalRequiredAIFunction stays approval-required; any other tool runs without asking unless you say so.
+var tool = new AIToolAdapter(mcpClientTool, requiresApproval: true);
 ```
 
 ## Telemetry

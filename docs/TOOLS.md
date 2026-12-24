@@ -196,6 +196,44 @@ agent.Tools = tools;
 
 ---
 
+## 승인이 필요한 도구
+
+`RequiresApproval = true` 인 도구의 호출은 `IsApproved = false` 인 `ToolMessageContent` 로 돌아온다. `MessageService` 는
+승인되지 않은 호출이 하나라도 있으면 그 턴의 도구를 아무것도 실행하지 않고, 대기 중인 호출이 든 assistant 메시지를 돌려준다.
+이어 가려면 대기 중인 호출을 모두 정한 뒤 그 메시지를 붙여 다시 부른다 — 다음 호출이 승인된 도구를 먼저 실행한다.
+
+- **승인**: `IsApproved = true`
+- **거절**: 실패한 `Output` 을 넣는다. `Output` 없이 두면 모델은 빈 결과를 받고 고리는 계속 그 자리에서 끝난다.
+
+```csharp
+var response = await hive.Messages.GenerateMessageAsync(request);
+
+var pending = response.Message?.Content.OfType<ToolMessageContent>()
+    .Where(t => !t.IsApproved && !t.IsCompleted).ToList() ?? [];
+if (pending.Count > 0)
+{
+    foreach (var call in pending)
+    {
+        Console.Write($"{call.Name}({call.Input}) 실행할까요? [y/n]: ");
+        if (Console.ReadLine() == "y")
+            call.IsApproved = true;
+        else
+            call.Output = ToolOutput.Failure("The user refused this call.");
+    }
+    request.Messages.Add(response.Message!);
+    response = await hive.Messages.GenerateMessageAsync(request);
+}
+```
+
+기본값은 도구의 출처에 따라 다르다: 함수 도구는 `false`(어트리뷰트로 켠다), MCP · OpenAPI 플러그인의 도구는 `true`.
+`AIToolAdapter` 로 감싼 M.E.AI 도구는 `ApprovalRequiredAIFunction` 이면 `true`, 그 밖에는 `false` 이고
+`new AIToolAdapter(tool, requiresApproval: true)` 로 정할 수 있다 — 바깥 MCP 서버의 `McpClientTool` 은 이렇게 감싸는 편이 안전하다.
+
+오케스트레이터의 `ApprovalHandler` 는 다른 것이다: 도구 호출이 아니라 **에이전트 하나를 시작할지**를 묻는다
+([ORCHESTRATION.md](ORCHESTRATION.md)).
+
+---
+
 ## ITool 직접 구현
 
 복잡한 상태 관리나 특수한 직렬화가 필요한 경우:
