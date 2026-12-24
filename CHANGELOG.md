@@ -3,6 +3,18 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## [Unreleased]
+
+### Changed
+- **Breaking: a refusal is no longer an empty, successful answer (OpenAI, OpenAI Compatible).** When the model declines, OpenAI sends its words in a `refusal` field instead of the text. That field was
+  ignored, so the call returned no content and `MessageDoneReason.EndTurn`. The words now arrive as the reply's text, buffered and streamed, and the call ends with `MessageDoneReason.ContentFilter`,
+  as an Anthropic refusal does.
+  **Migration**: check `DoneReason` before you use or parse the text; code that treated an empty reply as a refusal should test for `ContentFilter`.
+
+### Added
+- **docs/PROVIDERS.md has a table of what differs between providers**: tool-argument streaming, where structured output and stop sequences go, refusals, usage detail, reasoning kept and sent back.
+  A test derives it from the generators, so it cannot fall behind the code.
+
 ## 0.89.1 — 2026-12-24
 
 ### Fixed

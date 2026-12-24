@@ -292,6 +292,10 @@ internal class ChatChoiceMessage
     [JsonPropertyName("content")]
     public string? Content { get; set; }
 
+    /// <summary>What the model said instead of an answer when it declined; <c>content</c> is null then.</summary>
+    [JsonPropertyName("refusal")]
+    public string? Refusal { get; set; }
+
     [JsonPropertyName("tool_calls")]
     public ICollection<ChatToolCall>? ToolCalls { get; set; }
 }
@@ -300,6 +304,10 @@ internal class ChatChoiceMessageDelta
 {
     [JsonPropertyName("content")]
     public string? Content { get; set; }
+
+    /// <summary>The streamed part of <see cref="ChatChoiceMessage.Refusal"/>.</summary>
+    [JsonPropertyName("refusal")]
+    public string? Refusal { get; set; }
 
     [JsonPropertyName("tool_calls")]
     public ICollection<ChatToolCallDelta>? ToolCalls { get; set; }

@@ -413,9 +413,35 @@ public enum GoogleAIServiceType
 
 ---
 
+## 공급자별 동작 표
+
+공급자를 바꿀 때 무엇이 같고 무엇이 다른지입니다. 손으로 적은 표가 아니라, 공급자 형식의 응답을 네 generator 에 (한 번에 · 스트림으로) 먹여 나온 결과이고 `ProviderBehaviourTableTests` 가 표와 코드가 같은지 확인합니다. 살아 있는 모델의 품질이 아니라 IronHive 가 응답을 옮기는 방식만 말합니다.
+
+<!-- behaviour-table:begin -->
+| 동작 | OpenAI (Responses) | Anthropic | Google AI | OpenAI Compatible (Chat Completions) |
+|---|---|---|---|---|
+| 스트림 = 한 번에 받은 답 (텍스트 · 종료 사유 · 사용량) | 예 | 예 | 예 | 예 |
+| 스트림의 도구 인자 | 조각으로 | 조각으로 | 한 번에 | 조각으로 |
+| `OutputFormat` 스키마를 싣는 자리 | `json_schema` | `output_config` | `responseJsonSchema` | `response_format` |
+| `OutputFormat.Json` 을 싣는 자리 | `json_object` | 시스템 지시문 | `responseMimeType` | `response_format` |
+| `StopSequences` 를 싣는 자리 | 보내지 않음 — 클라이언트가 자른다 | `stop_sequences` | `stopSequences` | `stop` |
+| 모델의 거절 | `ContentFilter` + 거절 문구 | `ContentFilter` + 거절 문구 | `ContentFilter` | `ContentFilter` + 거절 문구 |
+| 사용량 세부 | 캐시 읽기 · 캐시 쓰기 · 추론 | 캐시 읽기 · 캐시 쓰기 · 쓰기의 TTL · 추론 | 캐시 읽기 · 추론 | 캐시 읽기 · 캐시 쓰기 · 추론 |
+| 추론을 `ThinkingMessageContent` 로 | 글 + 서명 | 글 + 서명 | 글 | 글 |
+| 추론을 다음 요청에 되돌려 보냄 | 서명과 함께 | 서명과 함께 | 글만 | 아니오 |
+| 도구 호출에 붙은 추론 서명 | 붙이지 않음 | 붙이지 않음 | 보관하고 되돌려 보냄 | 붙이지 않음 |
+| 끝나지 않고 닫힌 스트림 | `ProviderResponseException` | `ProviderResponseException` | `ProviderResponseException` | `ProviderResponseException` |
+<!-- behaviour-table:end -->
+
+- **모델의 거절**은 어느 공급자에서나 `ContentFilter` 로 끝난다. 거절 문구를 준 공급자에서는 그 글이 답의 텍스트로 온다. Google AI 는 문구 없이 막는다(막힌 프롬프트).
+- **추론을 되돌려 보내는 것**은 이어지는 요청에서 모델이 앞의 추론을 쓰게 하는 일이다. Google AI 는 서명을 도구 호출에 붙여 주므로 그 서명을 `ToolMessageContent.Signature` 로 보관했다가 되돌려 보낸다.
+- **OpenAI Compatible** 열은 서버가 그 필드를 보낼 때의 동작이다. 추론 글 · 캐시 토큰 · 거절 필드를 보내지 않는 서버도 있다.
+
+---
+
 ## 공급자가 한 일을 응답이 알린다 — 종료 사유 · 경고 · 병렬 호출 제어
 
-- **종료 사유는 호출자가 다르게 대응하는 경우를 서로 구분한다.** Anthropic `pause_turn` 은 `Paused`(턴이 끝나지 않았다 — 응답을 그대로 다시 보내야 이어진다. 메시지 루프는 이어 가지 않고 이 사유로 턴을 끝낸다), `refusal` 은 `ContentFilter`, `model_context_window_exceeded` 는 `ContextExceeded`(출력 한도를 올려서는 풀리지 않고 컨텍스트를 줄여야 한다). 알 수 없는 값은 `null` 이며 위 어느 것도 아니다. M.E.AI 어댑터에서 `ContextExceeded` 는 `ChatFinishReason.Length`, `Paused` 는 `new ChatFinishReason("pause_turn")` 이다.
+- **종료 사유는 호출자가 다르게 대응하는 경우를 서로 구분한다.** Anthropic `pause_turn` 은 `Paused`(턴이 끝나지 않았다 — 응답을 그대로 다시 보내야 이어진다. 메시지 루프는 이어 가지 않고 이 사유로 턴을 끝낸다), `refusal` 은 `ContentFilter`(OpenAI · OpenAI 호환의 `refusal` 필드도 같고, 거절 문구는 답의 텍스트로 온다), `model_context_window_exceeded` 는 `ContextExceeded`(출력 한도를 올려서는 풀리지 않고 컨텍스트를 줄여야 한다). 알 수 없는 값은 `null` 이며 위 어느 것도 아니다. M.E.AI 어댑터에서 `ContextExceeded` 는 `ChatFinishReason.Length`, `Paused` 는 `new ChatFinishReason("pause_turn")` 이다.
 - **적용하지 못한 사고(thinking)는 응답에 실린다.** 사고 예산은 `MaxTokens` 안에서 답의 자리를 먼저 남기고 정해지는데(`ThinkingBudget.FitWithin`), 남는 예산이 공급자의 최소(Anthropic 1,024 · Gemini 2.5 512, OpenAI 호환은 1)에도 못 미치면 사고를 켜지 않는다. 이때 `MessageResponse.Warnings`(스트리밍은 마지막 `StreamingMessageDoneResponse.Warnings`)에 코드 `thinking_not_applied` 항목이 실린다. M.E.AI 에서는 `ChatResponse.AdditionalProperties[ChatClientAdapter.WarningsKey]`(`"IronHive.Warnings"`). `MaxTokens` 를 자동으로 올리지 않는다(비용이 달라진다) — 사고가 필요하면 호출자가 올린다.
 - **모델이 받지 않는 샘플링 값은 빼고, 뺐다고 알린다.** 기본 샘플링으로만 도는 모델(Claude · OpenAI 추론 세대 · Gemini 3.8 Flash / 4 Hydrogen)은 `temperature` · `top_p` · `top_k` 를 400 으로 거절하거나 무시한다. 호출자가 넣은 값이 그 모델에서 호출 전체를 실패시키지 않도록 provider 가 값을 싣지 않고, 뺀 호출의 응답 `Warnings`(스트리밍은 마지막 `StreamingMessageDoneResponse.Warnings`, M.E.AI 는 `AdditionalProperties["IronHive.Warnings"]`)에 코드 `sampling_parameters_not_applied`(`MessageWarningCodes.SamplingParametersNotApplied`) 한 항목이 빠진 이름과 함께 실린다. 값을 넣지 않은 호출에는 없다. 받는지 여부는 Anthropic · OpenAI · Google AI 에서는 모델 능력 표의 `SupportsSamplingParameters`(`ModelCapabilities` 로 덮어쓴다 — Anthropic · OpenAI 는 기본 `false`, Google AI 는 기본 `true`)가, OpenAI 호환에서는 서버의 400 이 정한다(표 없이 협상하고 엔드포인트 · 모델별로 기억 — «OpenAI Compatible» 절). 결정적 출력(`Temperature = 0`)이 필요한 호출은 이 경고를 읽어 지켜졌는지 확인한다.
 - **`AllowParallelToolCalls = false` 는 지키거나 거절한다.** Anthropic 은 `disable_parallel_tool_use`, OpenAI · OpenAI 호환은 `parallel_tool_calls` 로 보낸다. Google AI 에는 이를 막는 제어가 없어서 도구를 보내면서 `false` 를 주면 `NotSupportedException` 을 던진다(안전을 위한 제어를 조용히 무시하지 않는다). `null`·`true` 와 도구 없는 요청은 그대로다.

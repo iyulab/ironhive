@@ -222,6 +222,11 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         if (!string.IsNullOrWhiteSpace(text))
             content.Add(new TextMessageContent { Value = text });
 
+        // A model that declines says so in `refusal`, with no content and the finish reason of an ordinary answer.
+        var refusal = choice?.Message?.Refusal;
+        if (!string.IsNullOrWhiteSpace(refusal))
+            content.Add(new TextMessageContent { Value = refusal });
+
         foreach (var tool in choice?.Message?.ToolCalls ?? [])
         {
             var name = tool.Function?.Name ?? string.Empty;
@@ -234,7 +239,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
             });
         }
 
-        var reason = MapFinishReason(choice?.FinishReason);
+        var reason = MapFinishReason(choice?.FinishReason, !string.IsNullOrWhiteSpace(refusal));
         if (content.OfType<ToolMessageContent>().Any())
             reason = MessageDoneReason.ToolCall;
 
@@ -296,6 +301,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
         var completedIndexes = new HashSet<int>();
         var nextIndex = 0;
 
+        var refused = false;
         var finished = false;
         var ended = false;
         await foreach (var chunk in PostStreamingNegotiatedAsync(req, request.Headers, warnings, cancellationToken))
@@ -347,7 +353,16 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
             var choice = chunk.Choices?.FirstOrDefault();
             var delta = choice?.Delta;
 
-            if (!string.IsNullOrEmpty(delta?.Content))
+            // A refusal streams in its own field; to the reader it is the text of the reply.
+            if (!string.IsNullOrEmpty(delta?.Refusal))
+            {
+                refused = true;
+                if (reason != MessageDoneReason.ToolCall)
+                    reason = MessageDoneReason.ContentFilter;
+            }
+            var textDelta = delta?.Content + delta?.Refusal;
+
+            if (!string.IsNullOrEmpty(textDelta))
             {
                 if (primaryKind != PrimaryContentKind.Text)
                 {
@@ -375,7 +390,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
                 yield return new StreamingContentDeltaResponse
                 {
                     Index = primaryIndex,
-                    Delta = new TextDeltaContent { Value = delta.Content },
+                    Delta = new TextDeltaContent { Value = textDelta },
                     LogProbabilities = tokens
                 };
             }
@@ -425,7 +440,7 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
             {
                 finished = true;
                 if (reason != MessageDoneReason.ToolCall)
-                    reason = MapFinishReason(choice.FinishReason);
+                    reason = MapFinishReason(choice.FinishReason, refused);
             }
 
             if (chunk.Usage != null)
@@ -956,9 +971,14 @@ public class ChatCompletionMessageGenerator : IMessageGenerator
     private static bool IsTextOnly(AssistantChatMessage message) =>
         message.Content is not null && message.ToolCalls is not { Count: > 0 };
 
-    internal static MessageDoneReason MapFinishReason(ChatFinishReason? reason) => reason switch
+    /// <summary>
+    /// The done reason for a finish reason. A refusal ends with <c>stop</c>, like an answer; <paramref name="refused"/>
+    /// tells the two apart.
+    /// </summary>
+    internal static MessageDoneReason MapFinishReason(ChatFinishReason? reason, bool refused = false) => reason switch
     {
         ChatFinishReason.ToolCalls => MessageDoneReason.ToolCall,
+        ChatFinishReason.Stop or null when refused => MessageDoneReason.ContentFilter,
         ChatFinishReason.Stop => MessageDoneReason.EndTurn,
         ChatFinishReason.Length => MessageDoneReason.MaxTokens,
         ChatFinishReason.ContentFilter => MessageDoneReason.ContentFilter,

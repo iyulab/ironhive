@@ -438,6 +438,16 @@ public class ChatCompletionMessageGeneratorTests
         ChatCompletionMessageGenerator.MapFinishReason(Enum.Parse<ChatFinishReason>(input)).Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData(nameof(ChatFinishReason.Stop), MessageDoneReason.ContentFilter)]
+    [InlineData(nameof(ChatFinishReason.Length), MessageDoneReason.MaxTokens)]
+    [InlineData(null, MessageDoneReason.ContentFilter)]
+    public void MapFinishReason_OfARefusal_IsNotAnAnswer(string? input, MessageDoneReason expected)
+    {
+        ChatFinishReason? reason = input is null ? null : Enum.Parse<ChatFinishReason>(input);
+        ChatCompletionMessageGenerator.MapFinishReason(reason, refused: true).Should().Be(expected);
+    }
+
     // === Reasoning on a compatible server ===
     //
     // A compatible endpoint serves arbitrary model families, so the only reasoning instruction this

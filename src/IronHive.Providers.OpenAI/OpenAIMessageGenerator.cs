@@ -102,6 +102,8 @@ public class OpenAIMessageGenerator : IMessageGenerator
             throw OpenAIErrors.MapResponseError(response.Error.Message ?? "The OpenAI response failed.", type: null, response.Error.Code.ToString());
 
         var content = new List<MessageContent>();
+        // A model that declines answers with a `refusal` part instead of text, in a response that is otherwise complete.
+        var refused = false;
         foreach (var item in response.OutputItems)
         {
             if (item is MessageResponseItem mi)
@@ -111,6 +113,11 @@ public class OpenAIMessageGenerator : IMessageGenerator
                     if (part.Text != null)
                     {
                         content.Add(new TextMessageContent { Value = part.Text });
+                    }
+                    else if (part.Refusal != null)
+                    {
+                        refused = true;
+                        content.Add(new TextMessageContent { Value = part.Refusal });
                     }
                 }
             }
@@ -140,10 +147,10 @@ public class OpenAIMessageGenerator : IMessageGenerator
         }
 
         var stop = StopSequenceFilter.For(request.StopSequences);
-        if (stop is not null)
+        if (stop is not null && !refused)
             content = CutAtStop(content, stop);
 
-        var reason = MessageDoneReason.EndTurn;
+        var reason = refused ? MessageDoneReason.ContentFilter : MessageDoneReason.EndTurn;
         var incompleteReason = response.IncompleteStatusDetails?.Reason?.ToString();
         if (!string.IsNullOrWhiteSpace(incompleteReason))
         {
@@ -271,14 +278,14 @@ public class OpenAIMessageGenerator : IMessageGenerator
             }
             else if (update is StreamingResponseContentPartAddedUpdate contentPartAdded)
             {
-                if (contentPartAdded.Part?.Text != null)
+                if ((contentPartAdded.Part?.Text ?? contentPartAdded.Part?.Refusal) is { } opening)
                 {
                     yield return new StreamingContentAddedResponse
                     {
                         Index = contentPartAdded.OutputIndex,
                         Content = new TextMessageContent
                         {
-                            Value = contentPartAdded.Part.Text
+                            Value = opening
                         }
                     };
                 }
@@ -313,6 +320,22 @@ public class OpenAIMessageGenerator : IMessageGenerator
                         },
                     };
                 }
+            }
+            else if (update is StreamingResponseRefusalDeltaUpdate refusalDelta)
+            {
+                var isAdded = pIndex != refusalDelta.ContentIndex;
+                if (isAdded) pIndex = refusalDelta.ContentIndex;
+                if (reason != MessageDoneReason.ToolCall)
+                    reason = MessageDoneReason.ContentFilter;
+
+                yield return new StreamingContentDeltaResponse
+                {
+                    Index = refusalDelta.OutputIndex,
+                    Delta = new TextDeltaContent
+                    {
+                        Value = isAdded ? $"\n---\n{refusalDelta.Delta}" : refusalDelta.Delta
+                    },
+                };
             }
             else if (update is StreamingResponseReasoningSummaryTextDeltaUpdate reasoningDelta)
             {
