@@ -164,6 +164,51 @@ public class ProviderConnectTests
         (await act.Should().ThrowAsync<SocketException>()).Which.SocketErrorCode.Should().Be(SocketError.HostUnreachable);
     }
 
+    // A host whose IPv6 route does not exist: the attempt fails seconds after IPv4 has connected. Nothing awaits it any more.
+    [Fact]
+    public async Task ALoserThatFailsAfterTheWinner_IsObserved()
+    {
+        var message = $"no route {Guid.NewGuid():N}";
+        var reported = 0;
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            if (e.Exception.ToString().Contains(message, StringComparison.Ordinal))
+                Interlocked.Increment(ref reported);
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            await RaceWithALateFailureAsync(message);
+            await Task.Yield(); // off the stack that still holds the race, or nothing is collected
+            for (var i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+
+        reported.Should().Be(0);
+    }
+
+    // Apart, so that no local of the test keeps the failed task alive.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task RaceWithALateFailureAsync(string message)
+    {
+        var late = new TaskCompletionSource<Socket>();
+        using var winner = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        using var socket = await ProviderConnect.RaceAsync(
+            [IPAddress.IPv6Loopback, IPAddress.Loopback], 1,
+            (address, _, _) => address.Equals(IPAddress.IPv6Loopback) ? late.Task : Task.FromResult(winner),
+            TestContext.Current.CancellationToken);
+
+        late.SetException(new InvalidOperationException(message));
+    }
+
     private static async Task RespondOnceAsync(TcpListener listener)
     {
         using var socket = await listener.AcceptSocketAsync();

@@ -103,11 +103,12 @@ public static class ProviderConnect
         }
         finally
         {
-            // Losers: cancel, then dispose any socket that connected after the winner.
+            // Losers: cancel, then dispose any socket that connected after the winner and look at any fault, which would
+            // otherwise reach TaskScheduler.UnobservedTaskException long after the request succeeded.
             race.Cancel();
             foreach (var loser in attempts)
             {
-                _ = loser.ContinueWith(static t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); },
+                _ = loser.ContinueWith(static t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); else _ = t.Exception; },
                     CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
         }

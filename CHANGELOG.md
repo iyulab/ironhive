@@ -3,6 +3,12 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## [Unreleased]
+
+### Fixed
+- **A provider call that connects over IPv4 no longer leaves an unobserved task exception behind.** On a network without an IPv6 route, the attempt to the host's IPv6 address failed seconds after the
+  request had succeeded, and `TaskScheduler.UnobservedTaskException` reported it once per connection.
+
 ## 0.89.0 — 2026-12-24
 
 ### Changed
