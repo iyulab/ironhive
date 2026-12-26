@@ -99,6 +99,37 @@ public class GoogleAIEquivalenceTests
         Prefix(streamedTool.Id!).Should().Be(Prefix(bufferedTool.Id!), $"a minted id must have the same shape on both paths: buffered '{bufferedTool.Id}', streamed '{streamedTool.Id}'");
     }
 
+    [Fact]
+    public async Task WhitespaceParts_StayInTheAnswerOnBothHalves()
+    {
+        const string parts = """[{"text":"First."},{"text":"\n\n"},{"text":"Second."}]""";
+        var sse = StubHttpHandler.SseData(
+            Chunk("""[{"text":"First."}]""", finishReason: null, usage: false),
+            Chunk("""[{"text":"\n\n"}]""", finishReason: null, usage: false),
+            Chunk("""[{"text":"Second."}]""", finishReason: "STOP", usage: true));
+
+        var (buffered, frames) = await RunBothAsync(ResponseJson(parts, "STOP", usage: true), sse);
+
+        TextOf(buffered.Message).Should().Be("First.\n\nSecond.");
+        TextOf(frames).Should().Be("First.\n\nSecond.");
+    }
+
+    [Fact]
+    public async Task SignatureOnAPartWithoutText_SignsTheTextBeforeIt()
+    {
+        var (buffered, frames) = await RunBothAsync(
+            ResponseJson("""[{"text":"Hello"},{"text":"","thoughtSignature":"c2ln"}]""", "STOP", usage: true),
+            StubHttpHandler.SseData(
+                Chunk("""[{"text":"Hello"}]""", finishReason: null, usage: false),
+                Chunk("""[{"text":"","thoughtSignature":"c2ln"}]""", finishReason: "STOP", usage: true)));
+
+        buffered.Message!.Content.Should().ContainSingle().Which.Should().BeOfType<TextMessageContent>().Which.Signature.Should().Be("c2ln");
+        var added = frames.OfType<StreamingContentAddedResponse>().Should().ContainSingle().Subject;
+        var updated = frames.OfType<StreamingContentUpdatedResponse>().Should().ContainSingle().Subject;
+        updated.Index.Should().Be(added.Index);
+        updated.Updated.Should().BeOfType<SignatureUpdatedContent>().Which.Signature.Should().Be("c2ln");
+    }
+
     // ---- the two halves, side by side ----
 
     private static async Task<(MessageResponse Buffered, List<StreamingMessageResponse> Frames)> RunBothAsync(string json, string sse)

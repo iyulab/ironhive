@@ -50,6 +50,7 @@ public class ProviderBehaviourTableTests
             ("추론을 `ThinkingMessageContent` 로", ReasoningKept),
             ("추론을 다음 요청에 되돌려 보냄", ReasoningReplayed),
             ("도구 호출에 붙은 추론 서명", ToolSignature),
+            ("답의 글에 붙은 추론 서명", TextSignature),
             ("끝나지 않고 닫힌 스트림", CutStream),
         };
 
@@ -151,6 +152,19 @@ public class ProviderBehaviourTableTests
         if (string.IsNullOrEmpty(signature))
             return "붙이지 않음";
         var (_, _, bodies) = await RunAsync(v, v.Text, r => r.Messages = [Message.User("Hi"), buffered.Message!]);
+        return bodies.All(b => b.Contains(signature, StringComparison.Ordinal)) ? "보관하고 되돌려 보냄" : "버림";
+    }
+
+    private static async Task<string> TextSignature(Vendor v)
+    {
+        var (buffered, frames, _) = await RunAsync(v, v.Text);
+        var signature = buffered.Message!.Content.OfType<TextMessageContent>().Single().Signature;
+        frames.OfType<StreamingContentUpdatedResponse>().Select(f => f.Updated).OfType<SignatureUpdatedContent>().SingleOrDefault()?
+            .Signature.Should().Be(signature, "both halves carry the same signature");
+        if (string.IsNullOrEmpty(signature))
+            return "붙이지 않음";
+        frames.OfType<StreamingContentUpdatedResponse>().Should().ContainSingle("the stream carries it too");
+        var (_, _, bodies) = await RunAsync(v, v.Text, r => r.Messages = [Message.User("Hi"), buffered.Message!, Message.User("Go on")]);
         return bodies.All(b => b.Contains(signature, StringComparison.Ordinal)) ? "보관하고 되돌려 보냄" : "버림";
     }
 
@@ -266,7 +280,9 @@ public class ProviderBehaviourTableTests
         SchemaFields = ["responseJsonSchema", "responseSchema"],
         JsonModeFields = ["responseMimeType"],
         StopFields = ["stopSequences"],
-        Text = Gemini("""{"text":"Hello world"}""", """{"text":"Hello "}""", """{"text":"world"}"""),
+        // Gemini signs the last part of an answer without a tool call; streamed, that part carries no text.
+        Text = Gemini($$"""{"text":"Hello world","thoughtSignature":"{{Signature}}"}""",
+            """{"text":"Hello "}""", """{"text":"world"}""", $$"""{"text":"","thoughtSignature":"{{Signature}}"}"""),
         Tool = Gemini(GeminiCall, GeminiCall),
         Refused = new(GeminiRefused, StubHttpHandler.SseData(GeminiRefused)),
         Reasoned = Gemini($$"""{"text":"Because.","thought":true,"thoughtSignature":"{{Signature}}"}""",

@@ -199,7 +199,8 @@ IronHive 는 히스토리를 직접 재생한다) · `FrequencyPenalty`/`Presenc
 
 provider 가 멀티턴 연속성을 위해 붙이는 **서명**은 두 자리로 나간다 — tool call 의 서명(Gemini 3 의 `thought_signature`)은
 `FunctionCallContent.AdditionalProperties[ChatClientAdapter.SignatureKey]`(`"IronHive.Signature"`)에, thinking 블록의 서명
-(Anthropic `signature`)은 M.E.AI 표준 슬롯 `TextReasoningContent.ProtectedData` 에 실린다. 그 콘텐츠를 히스토리에 그대로
+(Anthropic `signature`)은 M.E.AI 표준 슬롯 `TextReasoningContent.ProtectedData` 에 실린다. 도구를 부르지 않은 답의 글에 붙은 서명(Gemini)은
+글 뒤의 빈 `TextReasoningContent` 에 `ProtectedData` 와 `SignatureKey` 를 함께 실어 내고, 되돌아오면 `TextMessageContent.Signature` 로 복원한다. 그 콘텐츠를 히스토리에 그대로
 되돌려 보내면 `ToolMessageContent.Signature` / `ThinkingMessageContent.Signature` 로 복원된다 — 값은 불투명하며 소비자가
 해석할 것이 없다. thinking 블록은 `TextReasoningContent` 로 나가며(스트리밍은 델타마다 한 조각 + 서명을 `ProtectedData` 에
 실은 빈 조각), `ToChatResponse` 가 그 조각들을 한 블록으로 합친다 — `ProtectedData` 는 합쳐도 남고 블록 경계를 가른다.

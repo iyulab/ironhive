@@ -30,6 +30,8 @@ public class ChatClientAdapter : IChatClient
     /// 붙인 서명(<c>MessageContent.Signature</c>, 예: Gemini 3의 <c>thought_signature</c>)을 IChatClient
     /// 왕복 사이에 나릅니다. 이 어댑터가 만든 <see cref="FunctionCallContent"/>를 그대로 히스토리에 넣어 다시
     /// 보내면 provider는 같은 서명을 돌려받습니다 — 값은 불투명하며 소비자가 해석할 것이 없습니다.
+    /// 도구 호출이 없는 답은 글에 서명이 붙습니다(Gemini). 그 서명은 글 뒤의 빈 <see cref="TextReasoningContent"/>
+    /// (<c>ProtectedData</c>)로 나가고, 이 키가 있으면 추론이 아니라 바로 앞 글의 서명입니다.
     /// </summary>
     public const string SignatureKey = "IronHive.Signature";
 
@@ -167,6 +169,16 @@ public class ChatClientAdapter : IChatClient
                             Contents = [new TextContent(textAdded.Value)]
                         };
                     }
+                    if (!string.IsNullOrEmpty(textAdded.Signature))
+                        yield return new ChatResponseUpdate { ResponseId = null, Contents = [TextSignature(textAdded.Signature)] };
+                    break;
+
+                // Gemini signs the text of an answer that calls no tool, on the last part.
+                case StreamingContentUpdatedResponse updated
+                    when updated.Updated is SignatureUpdatedContent textSignature
+                         && !thinkingIndexes.Contains(updated.Index):
+                    if (!string.IsNullOrEmpty(textSignature.Signature))
+                        yield return new ChatResponseUpdate { ResponseId = null, Contents = [TextSignature(textSignature.Signature)] };
                     break;
 
                 case StreamingContentAddedResponse added when added.Content is ThinkingMessageContent thinkingAdded:
@@ -455,6 +467,13 @@ public class ChatClientAdapter : IChatClient
                         });
                         break;
 
+                    // The signature of the text before it (see TextSignature), not a thinking block. Without that text there is
+                    // nothing left to sign.
+                    case TextReasoningContent signed when signed.AdditionalProperties?.ContainsKey(SignatureKey) == true:
+                        if (Message.Content.OfType<TextMessageContent>().LastOrDefault() is { } signedText)
+                            signedText.Signature = signed.ProtectedData;
+                        break;
+
                     // Reasoning pieces (this adapter emits one per streamed delta, plus an empty one whose
                     // ProtectedData is the signature) are folded back into the thinking block the provider
                     // produced, in the position of the first piece. The signature closes a block: a piece
@@ -535,6 +554,8 @@ public class ChatClientAdapter : IChatClient
             if (content is TextMessageContent textContent)
             {
                 contents.Add(new TextContent(textContent.Value));
+                if (!string.IsNullOrEmpty(textContent.Signature))
+                    contents.Add(TextSignature(textContent.Signature));
             }
             else if (content is ToolMessageContent toolContent)
             {
@@ -804,6 +825,13 @@ public class ChatClientAdapter : IChatClient
         (content.AdditionalProperties ??= new AdditionalPropertiesDictionary())[SignatureKey] = signature;
         return content;
     }
+
+    /// <summary>
+    /// The signature of the text before it. A content of its own: <c>ToChatResponse</c> joins the text pieces of a stream and
+    /// drops what is attached to them. <see cref="SignatureKey"/> tells it from the signature of a thinking block.
+    /// </summary>
+    private static TextReasoningContent TextSignature(string signature)
+        => WithSignature(new TextReasoningContent(string.Empty) { ProtectedData = signature }, signature);
 
     private static Dictionary<string, object?>? ParseToolArguments(string? json)
     {

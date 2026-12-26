@@ -134,9 +134,16 @@ public class GoogleAIMessageGenerator : IMessageGenerator
                 {
                     message.Content.Add(new TextMessageContent
                     {
-                        Value = part.Text
+                        Value = part.Text,
+                        Signature = SignatureOf(part)
                     });
                 }
+            }
+            // More of the text before it: whitespace, or a part that only carries the signature.
+            else if (part.FunctionCall is null && part.Thought != true && message.Content.LastOrDefault() is TextMessageContent open)
+            {
+                open.Value += part.Text;
+                open.Signature = SignatureOf(part) ?? open.Signature;
             }
 
             // 함수 호출 메시지 처리
@@ -152,9 +159,7 @@ public class GoogleAIMessageGenerator : IMessageGenerator
                     Name = part.FunctionCall.Name ?? string.Empty,
                     Input = JsonSerializer.Serialize(part.FunctionCall.Args),
                     IsApproved = request.Tools?.TryGet(part.FunctionCall.Name!, out var t) != true || t?.RequiresApproval == false,
-                    Signature = part.ThoughtSignature is { Length: > 0 }
-                        ? Convert.ToBase64String(part.ThoughtSignature)
-                        : null
+                    Signature = SignatureOf(part)
                 });
             }
         }
@@ -290,7 +295,8 @@ public class GoogleAIMessageGenerator : IMessageGenerator
                         {
                             current = (0, new TextMessageContent
                             {
-                                Value = part.Text
+                                Value = part.Text,
+                                Signature = SignatureOf(part)
                             });
                         }
 
@@ -309,9 +315,7 @@ public class GoogleAIMessageGenerator : IMessageGenerator
                             Name = part.FunctionCall.Name ?? string.Empty,
                             Input = JsonSerializer.Serialize(part.FunctionCall.Args),
                             IsApproved = request.Tools?.TryGet(part.FunctionCall.Name!, out var t) != true || t?.RequiresApproval == false,
-                            Signature = part.ThoughtSignature is { Length: > 0 }
-                                ? Convert.ToBase64String(part.ThoughtSignature)
-                                : null
+                            Signature = SignatureOf(part)
                         });
                         yield return new StreamingContentAddedResponse
                         {
@@ -325,7 +329,34 @@ public class GoogleAIMessageGenerator : IMessageGenerator
                 {
                     (int index, MessageContent content) = current.Value;
 
-                    if (!string.IsNullOrWhiteSpace(part.Text))
+                    // More of the open text block: its whitespace is part of the answer, and the signature of an answer without
+                    // a tool call comes on its last part, which may carry no text at all.
+                    if (content is TextMessageContent && part.Thought != true && part.FunctionCall is null)
+                    {
+                        // 이미 yield한 Added 프레임의 객체를 여기서 변형하지 않는다 — 소비자는 그 객체에 델타를
+                        // 누적하므로, 생성기가 같은 객체에 `Value += part.Text` 를 하면 텍스트가 두 번 들어간다
+                        // (GoogleAIEquivalenceTests가 «Hello worldworld» 로 잡았다).
+                        if (!string.IsNullOrEmpty(part.Text))
+                        {
+                            yield return new StreamingContentDeltaResponse
+                            {
+                                Index = index,
+                                Delta = new TextDeltaContent
+                                {
+                                    Value = part.Text
+                                }
+                            };
+                        }
+                        if (SignatureOf(part) is { } signature)
+                        {
+                            yield return new StreamingContentUpdatedResponse
+                            {
+                                Index = index,
+                                Updated = new SignatureUpdatedContent { Signature = signature }
+                            };
+                        }
+                    }
+                    else if (!string.IsNullOrWhiteSpace(part.Text))
                     {
                         // 생각(Thought) 텍스트 처리
                         if (part.Thought == true)
@@ -350,38 +381,21 @@ public class GoogleAIMessageGenerator : IMessageGenerator
                         }
                         else
                         {
-                            // 동일 텍스트 블록인 경우, 델타 추가. 이미 yield한 Added 프레임의 객체를
-                            // 여기서 변형하지 않는다 — 소비자는 그 객체에 델타를 누적하므로, 생성기가
-                            // 같은 객체에 `Value += part.Text` 를 하면 텍스트가 두 번 들어간다
-                            // (GoogleAIEquivalenceTests가 «Hello worldworld» 로 잡았다).
-                            if (content is TextMessageContent)
+                            // 이전 블록 완료 후 새 블록 추가
+                            yield return new StreamingContentCompletedResponse
                             {
-                                yield return new StreamingContentDeltaResponse
-                                {
-                                    Index = index,
-                                    Delta = new TextDeltaContent
-                                    {
-                                        Value = part.Text
-                                    }
-                                };
-                            }
-                            // 다른 블록인 경우, 이전 블록 완료 후 새 블록 추가
-                            else
+                                Index = index,
+                            };
+                            current = (index + 1, new TextMessageContent
                             {
-                                yield return new StreamingContentCompletedResponse
-                                {
-                                    Index = index,
-                                };
-                                current = (index + 1, new TextMessageContent
-                                {
-                                    Value = part.Text
-                                });
-                                yield return new StreamingContentAddedResponse
-                                {
-                                    Index = current.Value.Item1,
-                                    Content = current.Value.Item2
-                                };
-                            }
+                                Value = part.Text,
+                                Signature = SignatureOf(part)
+                            });
+                            yield return new StreamingContentAddedResponse
+                            {
+                                Index = current.Value.Item1,
+                                Content = current.Value.Item2
+                            };
                         }
                     }
                     else if (part.FunctionCall != null)
@@ -401,9 +415,7 @@ public class GoogleAIMessageGenerator : IMessageGenerator
                             Name = part.FunctionCall.Name ?? string.Empty,
                             Input = JsonSerializer.Serialize(part.FunctionCall.Args),
                             IsApproved = request.Tools?.TryGet(part.FunctionCall.Name!, out var t) != true || t?.RequiresApproval == false,
-                            Signature = part.ThoughtSignature is { Length: > 0 }
-                                ? Convert.ToBase64String(part.ThoughtSignature)
-                                : null
+                            Signature = SignatureOf(part)
                         });
                         yield return new StreamingContentAddedResponse
                         {
@@ -449,6 +461,9 @@ public class GoogleAIMessageGenerator : IMessageGenerator
             Warnings = warnings.Count > 0 ? warnings : null,
         };
     }
+
+    private static string? SignatureOf(Part part)
+        => part.ThoughtSignature is { Length: > 0 } signature ? Convert.ToBase64String(signature) : null;
 
     /// <summary>
     /// Gemini's per-position result in IronHive's shape: <c>chosenCandidates[i]</c> is the token at position i and
@@ -641,6 +656,8 @@ public class GoogleAIMessageGenerator : IMessageGenerator
                         modelParts.Add(new Part
                         {
                             Text = text.Value ?? string.Empty,
+                            // Only Gemini signs text, so this is never another provider's signature (those are a 400 here).
+                            ThoughtSignature = string.IsNullOrWhiteSpace(text.Signature) ? null : Convert.FromBase64String(text.Signature),
                         });
                     }
                     // 도구 메시지

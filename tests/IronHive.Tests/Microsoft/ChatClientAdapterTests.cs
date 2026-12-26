@@ -1444,6 +1444,53 @@ public class ChatClientAdapterTests : IDisposable
             "the signature arrives after the text and must ride on a reasoning piece so the assembled message can be replayed");
     }
 
+    // Gemini signs the text of an answer that calls no tool. The assembled message, played back as history, must
+    // return the signature to that text and must not turn it into a thinking block.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SignedText_ComesBackSignedWhenTheAnswerIsPlayedBack(bool streaming)
+    {
+        ChatResponse response;
+        if (streaming)
+        {
+            SetupStreamingGenerator(
+            [
+                new StreamingMessageBeginResponse(),
+                new StreamingContentAddedResponse { Index = 0, Content = new TextMessageContent { Value = "Hello " } },
+                new StreamingContentDeltaResponse { Index = 0, Delta = new TextDeltaContent { Value = "world" } },
+                new StreamingContentUpdatedResponse { Index = 0, Updated = new SignatureUpdatedContent { Signature = "sig-text" } },
+                new StreamingContentCompletedResponse { Index = 0 },
+            ]);
+            response = await _adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")], cancellationToken: TestContext.Current.CancellationToken)
+                .ToChatResponseAsync(TestContext.Current.CancellationToken);
+        }
+        else
+        {
+            _mockGenerator.GenerateMessageAsync(Arg.Any<MessageGenerationRequest>(), Arg.Any<CancellationToken>())
+                .Returns(new MessageResponse
+                {
+                    DoneReason = MessageDoneReason.EndTurn,
+                    Message = new Message { Role = MessageRole.Assistant, Content = [new TextMessageContent { Value = "Hello world", Signature = "sig-text" }] },
+                });
+            response = await _adapter.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], cancellationToken: TestContext.Current.CancellationToken);
+        }
+        response.Text.Should().Be("Hello world");
+
+        // Through JSON as well, the way a stored conversation comes back.
+        var stored = System.Text.Json.JsonSerializer.Serialize(response.Messages, AIJsonUtilities.DefaultOptions);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<List<ChatMessage>>(stored, AIJsonUtilities.DefaultOptions)!;
+        foreach (var history in new[] { response.Messages, restored })
+        {
+            var capturedRequest = SetupGeneratorReturns();
+            await _adapter.GetResponseAsync([.. history, new ChatMessage(ChatRole.User, "go on")], cancellationToken: TestContext.Current.CancellationToken);
+
+            var text = capturedRequest().Messages.First().Content.Should().ContainSingle().Which.Should().BeOfType<TextMessageContent>().Subject;
+            text.Value.Should().Be("Hello world");
+            text.Signature.Should().Be("sig-text");
+        }
+    }
+
     [Fact]
     public async Task GetStreamingResponseAsync_ReasoningPieces_DoNotLeakIntoTheAssembledText()
     {

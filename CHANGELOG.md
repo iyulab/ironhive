@@ -15,6 +15,11 @@ changes are expected and used freely for structural correctness.
 - **docs/PROVIDERS.md has a table of what differs between providers**: tool-argument streaming, where structured output and stop sequences go, refusals, usage detail, reasoning kept and sent back.
   A test derives it from the generators, so it cannot fall behind the code.
 
+### Fixed
+- **Gemini keeps its reasoning across turns that call no tool.** Gemini signs the text of such an answer. The signature was dropped, buffered and streamed, so the next request went without it. It is now
+  kept in `TextMessageContent.Signature` and sent back, also through `IChatClient`, where it follows the text as an empty `TextReasoningContent` marked with `ChatClientAdapter.SignatureKey`.
+- **A streamed Gemini answer no longer loses a part that is only whitespace.** A line break that arrived as its own part was missing from the text; a buffered answer in several parts lost it too.
+
 ## 0.89.1 — 2026-12-24
 
 ### Fixed

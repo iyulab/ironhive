@@ -430,11 +430,12 @@ public enum GoogleAIServiceType
 | 추론을 `ThinkingMessageContent` 로 | 글 + 서명 | 글 + 서명 | 글 | 글 |
 | 추론을 다음 요청에 되돌려 보냄 | 서명과 함께 | 서명과 함께 | 글만 | 아니오 |
 | 도구 호출에 붙은 추론 서명 | 붙이지 않음 | 붙이지 않음 | 보관하고 되돌려 보냄 | 붙이지 않음 |
+| 답의 글에 붙은 추론 서명 | 붙이지 않음 | 붙이지 않음 | 보관하고 되돌려 보냄 | 붙이지 않음 |
 | 끝나지 않고 닫힌 스트림 | `ProviderResponseException` | `ProviderResponseException` | `ProviderResponseException` | `ProviderResponseException` |
 <!-- behaviour-table:end -->
 
 - **모델의 거절**은 어느 공급자에서나 `ContentFilter` 로 끝난다. 거절 문구를 준 공급자에서는 그 글이 답의 텍스트로 온다. Google AI 는 문구 없이 막는다(막힌 프롬프트).
-- **추론을 되돌려 보내는 것**은 이어지는 요청에서 모델이 앞의 추론을 쓰게 하는 일이다. Google AI 는 서명을 도구 호출에 붙여 주므로 그 서명을 `ToolMessageContent.Signature` 로 보관했다가 되돌려 보낸다.
+- **추론을 되돌려 보내는 것**은 이어지는 요청에서 모델이 앞의 추론을 쓰게 하는 일이다. Google AI 는 추론 자체가 아니라 도구 호출에, 도구를 부르지 않은 답이면 글에 서명을 붙인다. 그 서명을 `ToolMessageContent.Signature` · `TextMessageContent.Signature` 로 보관했다가 되돌려 보낸다(스트림에서는 글 뒤의 `SignatureUpdatedContent`).
 - **OpenAI Compatible** 열은 서버가 그 필드를 보낼 때의 동작이다. 추론 글 · 캐시 토큰 · 거절 필드를 보내지 않는 서버도 있다.
 
 ---
