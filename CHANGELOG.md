@@ -3,7 +3,7 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
-## [Unreleased]
+## 0.90.0 — 2026-12-27
 
 ### Changed
 - **Breaking: a refusal is no longer an empty, successful answer (OpenAI, OpenAI Compatible).** When the model declines, OpenAI sends its words in a `refusal` field instead of the text. That field was
