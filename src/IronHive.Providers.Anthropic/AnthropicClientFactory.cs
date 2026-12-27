@@ -27,11 +27,11 @@ internal static class AnthropicClientFactory
                 $"{nameof(AnthropicConfig)}: set either {nameof(AnthropicConfig.ApiKey)} (or {nameof(AnthropicConfig.ApiKeyResolver)}) or {nameof(AnthropicConfig.AuthToken)}, not both - both are sent as 'Authorization: Bearer'.");
         if (!string.IsNullOrWhiteSpace(initialKey))
             options.ApiKey = initialKey;
-        else if (config.ApiKeyResolver != null && string.IsNullOrWhiteSpace(config.AuthToken))
-            // A resolver with nothing to say (a declaration whose credential is not the vendor's, a secret store still empty) must
-            // not leave the SDK an empty slot: it would fill it from ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN or the machine's
-            // Anthropic profile and send that to whatever address this client was pointed at. A placeholder stops the search; the
-            // handler below replaces the header the SDK writes with the resolver's answer, or with none.
+        else if (string.IsNullOrWhiteSpace(config.AuthToken))
+            // No credential (a server that takes none, a secret store still empty) must not leave the SDK an empty slot: it would
+            // fill it from ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN or the machine's Anthropic profile and send that to whatever
+            // address this client was pointed at. A placeholder stops the search; the handler below replaces the header the SDK
+            // writes with the resolver's answer, or with none. (A consumer-supplied HttpClient has no such handler of ours.)
             options.ApiKey = UnresolvedKeyPlaceholder;
         if (!string.IsNullOrWhiteSpace(config.AuthToken))
             options.AuthToken = config.AuthToken;
@@ -53,8 +53,8 @@ internal static class AnthropicClientFactory
             throw ResolvedCredentialHandler.ConflictsWithCustomHttpClient(nameof(AnthropicConfig), nameof(AnthropicConfig.HttpClient));
 
         HttpMessageHandler transport = ProviderConnect.CreateHandler(config.ConnectTimeout);
-        if (config.ApiKeyResolver != null)
-            transport = new ResolvedCredentialHandler("Authorization", config.ApiKeyResolver, config.ApiKey, k => $"Bearer {k}", transport);
+        if (config.ApiKeyResolver != null || !config.Validate())
+            transport = new ResolvedCredentialHandler("Authorization", config.ApiKeyResolver ?? (static () => null), config.ApiKey, k => $"Bearer {k}", transport);
 
         options.HttpClient = config.HttpClient ?? new HttpClient(transport)
         {

@@ -10,6 +10,10 @@ changes are expected and used freely for structural correctness.
   ignored, so the call returned no content and `MessageDoneReason.EndTurn`. The words now arrive as the reply's text, buffered and streamed, and the call ends with `MessageDoneReason.ContentFilter`,
   as an Anthropic refusal does.
   **Migration**: check `DoneReason` before you use or parse the text; code that treated an empty reply as a refusal should test for `ContentFilter`.
+- **Breaking, security: an Anthropic or Gemini config without a key sends no credential.** The vendor SDK filled the empty slot from the machine (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, an Anthropic
+  profile, `GOOGLE_API_KEY`, `GEMINI_API_KEY`) and sent that key to the configured `BaseUrl`. This covers every client built from `AnthropicConfig` or `GoogleAIConfig`: chat, model listing, embeddings,
+  images, audio and video. A client you supply yourself (`HttpClient`, `HttpClientFactory`) sees the placeholder `unresolved` instead of a key.
+  **Migration**: if you relied on the environment, read it yourself: `ApiKey = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY")`.
 
 ### Added
 - **docs/PROVIDERS.md has a table of what differs between providers**: tool-argument streaming, where structured output and stop sequences go, refusals, usage detail, reasoning kept and sent back.

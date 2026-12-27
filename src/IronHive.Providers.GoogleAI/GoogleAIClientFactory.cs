@@ -12,12 +12,12 @@ internal static class GoogleAIClientFactory
     {
         return new Client(
             vertexAI: false,
-            // A resolver with nothing to say must not leave the SDK an empty slot: it would fill it from GOOGLE_API_KEY /
-            // GEMINI_API_KEY and send that to whatever address this client was pointed at. The placeholder stops the search;
-            // the resolver's handler (ResolveHttpClientFactory) replaces the header the SDK writes with the resolver's answer, or none.
+            // No key must not leave the SDK an empty slot: it would fill it from GOOGLE_API_KEY / GEMINI_API_KEY and send that
+            // to whatever address this client was pointed at. The placeholder stops the search; the handler
+            // (ResolveHttpClientFactory) replaces the header the SDK writes with the resolver's answer, or with none.
             apiKey: config.ResolveApiKey() is { } resolved && !string.IsNullOrWhiteSpace(resolved)
                 ? resolved
-                : config.ApiKeyResolver != null ? UnresolvedKeyPlaceholder : null,
+                : UnresolvedKeyPlaceholder,
             httpOptions: KeepDeveloperApiVersion(
                 ResolveHttpOptions(config.HttpOptions, config.Timeout, config.Headers, nameof(GoogleAIConfig), nameof(GoogleAIConfig.ApiKey)),
                 System.Environment.GetEnvironmentVariable(ApiVersionEnvironmentVariable)),
@@ -56,16 +56,16 @@ internal static class GoogleAIClientFactory
     }
 
     /// <summary>The Gemini API client factory: <see cref="ResolveHttpClientFactory(Func{HttpClient}?, TimeSpan)"/>, or a client whose
-    /// transport writes <see cref="GoogleAIConfig.ApiKeyResolver"/>'s key on every request.</summary>
+    /// transport writes <see cref="GoogleAIConfig.ApiKeyResolver"/>'s key on every request, or no key when the config has none.</summary>
     internal static Func<HttpClient> ResolveHttpClientFactory(GoogleAIConfig config)
     {
-        if (config.ApiKeyResolver == null)
+        if (config.ApiKeyResolver == null && (config.Validate() || config.HttpClientFactory != null))
             return ResolveHttpClientFactory(config.HttpClientFactory, config.ConnectTimeout);
         if (config.HttpClientFactory != null)
             throw ResolvedCredentialHandler.ConflictsWithCustomHttpClient(nameof(GoogleAIConfig), nameof(GoogleAIConfig.HttpClientFactory));
 
         return () => new HttpClient(new ResolvedCredentialHandler(
-            "x-goog-api-key", config.ApiKeyResolver, config.ApiKey, format: null,
+            "x-goog-api-key", config.ApiKeyResolver ?? (static () => null), config.ApiKey, format: null,
             ProviderConnect.CreateHandler(config.ConnectTimeout)))
         {
             Timeout = System.Threading.Timeout.InfiniteTimeSpan

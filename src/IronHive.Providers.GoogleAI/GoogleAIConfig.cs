@@ -11,6 +11,10 @@ public class GoogleAIConfig
     /// <summary>
     /// Google AI API에 대한 요청을 인증하는 데 사용되는 API 키를 가져오거나 설정합니다.
     /// </summary>
+    /// <remarks>
+    /// 비어 있으면 키 없이 보냅니다. 환경 변수(<c>GOOGLE_API_KEY</c>, <c>GEMINI_API_KEY</c>)에서 찾지 않습니다. 직접 넣은
+    /// <see cref="HttpClientFactory"/> 의 클라이언트에는 SDK 가 쓴 자리 표시 값(<c>unresolved</c>)이 그대로 닿습니다.
+    /// </remarks>
     public string? ApiKey { get; set; }
 
     /// <summary>

@@ -188,7 +188,7 @@ builder.AddAnthropicProviders("anthropic", new AnthropicConfig
 ```csharp
 public class AnthropicConfig
 {
-    public string? ApiKey { get; set; }          // API 키 또는 AuthToken 중 하나 필수
+    public string? ApiKey { get; set; }          // API 키 또는 AuthToken 중 하나 — 둘 다 비우면 자격 없이 보낸다(환경 변수에서 찾지 않는다)
     public string? AuthToken { get; set; }
     public string? BaseUrl { get; set; }         // 완전한 엔드포인트 (벤더 기본값: https://api.anthropic.com)
     public IDictionary<string, string>? ExtraHeaders { get; set; }

@@ -19,7 +19,9 @@ namespace IronHive.Providers.Anthropic;
 /// </description>
 /// </item>
 /// </list>
-/// 두 값 중 하나는 반드시 설정되어야 합니다.
+/// 둘 다 비어 있으면 자격 없이 보냅니다 — 키를 받지 않는 서버를 위한 형태입니다. 환경 변수(<c>ANTHROPIC_API_KEY</c>,
+/// <c>ANTHROPIC_AUTH_TOKEN</c>)나 이 컴퓨터의 Anthropic 프로필에서 키를 찾지 않습니다. 직접 넣은 <see cref="HttpClient"/> 는 자기 처리기로
+/// 자격을 쓸 수 있으므로 헤더를 지우지 않고, SDK 가 쓴 자리 표시 값(<c>Bearer unresolved</c>)이 그 처리기에 닿습니다.
 /// </remarks>
 public class AnthropicConfig
 {
@@ -33,7 +35,7 @@ public class AnthropicConfig
     /// </summary>
     /// <remarks>
     /// HTTP 요청 시 <c>Authorization: Bearer &lt;key&gt;</c> 헤더로 전송됩니다.
-    /// <see cref="AuthToken"/>이 설정되지 않은 경우 필수이고, 함께 설정할 수 없습니다.
+    /// <see cref="AuthToken"/>과 함께 설정할 수 없습니다. 둘 다 비어 있으면 자격 없이 보냅니다.
     /// </remarks>
     public string? ApiKey { get; set; }
 
@@ -57,7 +59,7 @@ public class AnthropicConfig
     /// </summary>
     /// <remarks>
     /// HTTP 요청 시 <c>Authorization: Bearer &lt;token&gt;</c> 헤더에 포함되어 전송됩니다.
-    /// <see cref="ApiKey"/>가 설정되지 않은 경우 필수이고, 함께 설정할 수 없습니다.
+    /// <see cref="ApiKey"/>와 함께 설정할 수 없습니다. 둘 다 비어 있으면 자격 없이 보냅니다.
     /// </remarks>
     public string? AuthToken { get; set; }
 
