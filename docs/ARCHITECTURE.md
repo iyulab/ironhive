@@ -180,6 +180,9 @@ Chat Completions 계열 wire는 도구 메시지에 이미지 자리가 없어 �
 **뒤에** user 메시지 하나가 이미지를 `image_url` part 로 싣는다(호출 id·이름으로 소개) — OpenAI 호환 서버는 tool 메시지의
 이미지 part 를 거부하므로, 그런 서버 뒤의 vision 모델이 도구 이미지를 보는 유일한 길이다.
 
+인자를 읽을 수 없는 도구 호출은 `FunctionCallContent.Exception` 을 채워 낸다 — 응답이 출력 한도에서 호출 도중에 멈췄거나(마지막 호출),
+인자가 JSON 객체가 아닐 때다. `FunctionInvokingChatClient` 는 이 값을 보지 않고 도구를 실행하므로, 직접 쓰는 호스트는 `FunctionInvoker` 에서 거른다.
+
 `ChatOptions` 의 요청 knob 은 `MessageGenerationRequest` 로 간다 — `MaxOutputTokens` → `MaxTokens`, 샘플링
 파라미터, `Tools`/`ToolMode`, `Instructions` → `Instructions`(요청별 지시 — 각 provider 가 시스템 프롬프트와 도구 **뒤**에 둔다:
 Anthropic 둘째 system block · Gemini 둘째 system part · OpenAI Responses 첫 input 의 developer 메시지 · Chat Completions 는

@@ -123,9 +123,37 @@ public class ChatClientAdapter : IChatClient
         var streamToolArguments = options?.AdditionalProperties is { } extra
             && extra.TryGetValue(StreamToolArgumentsKey, out var flag) && flag is true;
 
+        // A finished call whose input cannot be read, held for one frame: only the done frame says whether the response
+        // reached its limit inside it. Whatever comes next lets it go first, so calls keep their order.
+        FunctionCallContent? unreadable = null;
+
         await foreach (var chunk in _generator.GenerateStreamingMessageAsync(request, cancellationToken)
             .ConfigureAwait(false))
         {
+            var cut = chunk is StreamingMessageDoneResponse { DoneReason: { } reason } && StoppedAtLimit(reason);
+            if (unreadable is not null)
+            {
+                if (cut)
+                    unreadable.Exception = CutCallException();
+                yield return new ChatResponseUpdate { ResponseId = null, Contents = [unreadable] };
+                unreadable = null;
+            }
+
+            // Anthropic sends no end for the block the limit fell in: the call is still open when the response is done.
+            // Dropping it would end the turn as if the model had called nothing.
+            if (chunk is StreamingMessageDoneResponse)
+            {
+                foreach (var open in toolCallBuffers.OrderBy(b => b.Key).Select(b => b.Value))
+                {
+                    var call = ToFunctionCall(open.CallId, open.Name, open.Arguments.ToString(), open.Signature);
+                    if (cut)
+                        call.Exception = CutCallException();
+                    yield return new ChatResponseUpdate { ResponseId = null, Contents = [call] };
+                }
+
+                toolCallBuffers.Clear();
+            }
+
             switch (chunk)
             {
                 case StreamingContentAddedResponse added when added.Content is ToolMessageContent tool:
@@ -233,17 +261,13 @@ public class ChatClientAdapter : IChatClient
                 case StreamingContentCompletedResponse completed:
                     if (toolCallBuffers.TryGetValue(completed.Index, out var completedTool))
                     {
-                        var arguments = ParseToolArguments(completedTool.Arguments.ToString());
-
-                        yield return new ChatResponseUpdate
-                        {
-                            ResponseId = null,
-                            Contents = [WithSignature(new FunctionCallContent(
-                                callId: completedTool.CallId,
-                                name: completedTool.Name,
-                                arguments: arguments), completedTool.Signature)]
-                        };
                         toolCallBuffers.Remove(completed.Index);
+                        var call = ToFunctionCall(
+                            completedTool.CallId, completedTool.Name, completedTool.Arguments.ToString(), completedTool.Signature);
+                        if (call.Arguments is null)
+                            unreadable = call;
+                        else
+                            yield return new ChatResponseUpdate { ResponseId = null, Contents = [call] };
                     }
                     break;
 
@@ -256,6 +280,9 @@ public class ChatClientAdapter : IChatClient
                     break;
             }
         }
+
+        if (unreadable is not null)
+            yield return new ChatResponseUpdate { ResponseId = null, Contents = [unreadable] };
     }
 
     /// <inheritdoc />
@@ -559,11 +586,17 @@ public class ChatClientAdapter : IChatClient
             }
             else if (content is ToolMessageContent toolContent)
             {
-                var args = ParseToolArguments(toolContent.Input);
-                contents.Add(WithSignature(new FunctionCallContent(
-                    toolContent.Id,
-                    toolContent.Name,
-                    args), toolContent.Signature));
+                var call = ToFunctionCall(toolContent.Id, toolContent.Name, toolContent.Input, toolContent.Signature);
+
+                // The limit falls in the last block. Its input can still read as an object: Anthropic closes what it had of
+                // the arguments and leaves out the rest.
+                if (ReferenceEquals(toolContent, response.Message!.Content.Last())
+                    && response.DoneReason is { } reason && StoppedAtLimit(reason))
+                {
+                    call.Exception = CutCallException();
+                }
+
+                contents.Add(call);
             }
             else if (content is ThinkingMessageContent thinkingContent)
             {
@@ -833,9 +866,10 @@ public class ChatClientAdapter : IChatClient
     private static TextReasoningContent TextSignature(string signature)
         => WithSignature(new TextReasoningContent(string.Empty) { ProtectedData = signature }, signature);
 
-    private static Dictionary<string, object?>? ParseToolArguments(string? json)
+    private static Dictionary<string, object?>? ParseToolArguments(string? json, out JsonException? error)
     {
-        if (string.IsNullOrEmpty(json))
+        error = null;
+        if (string.IsNullOrWhiteSpace(json))
             return null;
 
         JsonElement root;
@@ -843,13 +877,21 @@ public class ChatClientAdapter : IChatClient
         {
             root = JsonSerializer.Deserialize<JsonElement>(json);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
+            // One text for every such call: a caller that stops a model repeating its mistake compares the message.
+            error = new JsonException("The arguments are not valid JSON.", ex);
             return null;
         }
 
-        if (root.ValueKind != JsonValueKind.Object)
+        if (root.ValueKind == JsonValueKind.Null)
             return null;
+
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            error = new JsonException("The arguments are not a JSON object.");
+            return null;
+        }
 
         var arguments = new Dictionary<string, object?>();
         foreach (var prop in root.EnumerateObject())
@@ -858,6 +900,21 @@ public class ChatClientAdapter : IChatClient
         }
         return arguments;
     }
+
+    // Input that cannot be read is said on the call (FunctionCallContent.Exception, as M.E.AI's own clients do), not passed on
+    // as a call without arguments.
+    private static FunctionCallContent ToFunctionCall(string callId, string name, string? input, string? signature)
+    {
+        var arguments = ParseToolArguments(input, out var error);
+        return WithSignature(new FunctionCallContent(callId, name, arguments) { Exception = error }, signature);
+    }
+
+    private static bool StoppedAtLimit(MessageDoneReason reason)
+        => reason is MessageDoneReason.MaxTokens or MessageDoneReason.ContextExceeded;
+
+    private static JsonException CutCallException() => new(
+        "The response reached its output limit before this call was complete, so its arguments are cut off. "
+        + "Send less in one call (write a long text in parts), or raise the limit.");
 
     private static object? ConvertJsonElement(JsonElement element) => element.ValueKind switch
     {

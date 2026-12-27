@@ -15,6 +15,11 @@ changes are expected and used freely for structural correctness.
   images, audio and video. A client you supply yourself (`HttpClient`, `HttpClientFactory`) sees the placeholder `unresolved` instead of a key.
   **Migration**: if you relied on the environment, read it yourself: `ApiKey = Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY")`.
 
+- **Breaking: a tool call cut off at the output limit reaches an `IChatClient` caller, marked as cut.** A streamed Anthropic response that stops inside a call sends no end for it, and the call was dropped:
+  the turn looked as if the model had called nothing. Buffered, the same call came back with part of its arguments as if they were all. The call now arrives with `FunctionCallContent.Exception` set to a message
+  that names the limit. Arguments that are not valid JSON set it too; they used to become a call without arguments.
+  **Migration**: check `Exception` before you run a call yourself. `FunctionInvokingChatClient` does not check it and runs the tool, so refuse such calls in its `FunctionInvoker`.
+
 ### Added
 - **docs/PROVIDERS.md has a table of what differs between providers**: tool-argument streaming, where structured output and stop sequences go, refusals, usage detail, reasoning kept and sent back.
   A test derives it from the generators, so it cannot fall behind the code.

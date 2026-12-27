@@ -953,6 +953,96 @@ public class ChatClientAdapterTests : IDisposable
         updates.Should().BeEmpty();
     }
 
+    // Anthropic ends the stream with stop_reason max_tokens and no content_block_stop for the block the limit fell in.
+    [Theory]
+    [InlineData(false, MessageDoneReason.MaxTokens)]
+    [InlineData(true, MessageDoneReason.MaxTokens)]
+    [InlineData(false, MessageDoneReason.ContextExceeded)]
+    public async Task GetStreamingResponseAsync_ToolCallCutAtTheLimit_IsReportedAsCut(bool blockEnds, MessageDoneReason reason)
+    {
+        List<StreamingMessageResponse> chunks =
+        [
+            Added(0, "whole", "{\"path\":\"a.txt\"}"), new StreamingContentCompletedResponse { Index = 0 },
+            Added(1, "cut", "{\"path\": \"stor"),
+        ];
+        if (blockEnds)
+            chunks.Add(new StreamingContentCompletedResponse { Index = 1 });
+        chunks.Add(new StreamingMessageDoneResponse { ResponseId = "r", Model = "m", DoneReason = reason });
+
+        var calls = await StreamCallsAsync(chunks);
+
+        calls.Select(c => c.CallId).Should().Equal("whole", "cut");
+        calls[0].Exception.Should().BeNull();
+        calls[1].Exception!.Message.Should().Contain("output limit");
+        calls[1].Arguments.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetStreamingResponseAsync_UnreadableArguments_AreSaidOnTheCall_InOrder()
+    {
+        var calls = await StreamCallsAsync(
+        [
+            Added(0, "bad", "{\"path\": oops}"), new StreamingContentCompletedResponse { Index = 0 },
+            Added(1, "none", ""), new StreamingContentCompletedResponse { Index = 1 },
+            Added(2, "whole", "{\"path\":\"a.txt\"}"), new StreamingContentCompletedResponse { Index = 2 },
+            new StreamingMessageDoneResponse { ResponseId = "r", Model = "m", DoneReason = MessageDoneReason.ToolCall },
+        ]);
+
+        calls.Select(c => c.CallId).Should().Equal("bad", "none", "whole");
+        calls[0].Exception!.Message.Should().Be("The arguments are not valid JSON.");
+        calls[1].Exception.Should().BeNull("a tool without parameters is called with no input");
+        calls[2].Exception.Should().BeNull();
+    }
+
+    // Anthropic closes the cut arguments of a buffered response into an object that reads as whole.
+    [Theory]
+    [InlineData(MessageDoneReason.MaxTokens, true)]
+    [InlineData(MessageDoneReason.ToolCall, false)]
+    public async Task GetResponseAsync_LastCallOfAResponseStoppedAtTheLimit_IsReportedAsCut(MessageDoneReason reason, bool cut)
+    {
+        _mockGenerator.GenerateMessageAsync(Arg.Any<MessageGenerationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new MessageResponse
+            {
+                ResponseId = "r",
+                DoneReason = reason,
+                Message = new Message
+                {
+                    Role = MessageRole.Assistant,
+                    Content =
+                    [
+                        new ToolMessageContent { Id = "first", Name = "file_write", Input = "{\"path\":\"a.txt\"}", IsApproved = true },
+                        new ToolMessageContent { Id = "last", Name = "file_write", Input = "{\"path\":\"story.txt\"}", IsApproved = true },
+                    ],
+                },
+            });
+
+        var response = await _adapter.GetResponseAsync([new ChatMessage(ChatRole.User, "x")], cancellationToken: TestContext.Current.CancellationToken);
+
+        var calls = response.Messages.Single().Contents.OfType<FunctionCallContent>().ToList();
+        calls[0].Exception.Should().BeNull();
+        (calls[1].Exception is not null).Should().Be(cut);
+    }
+
+    private static StreamingContentAddedResponse Added(int index, string id, string input) => new()
+    {
+        Index = index,
+        Content = new ToolMessageContent { Id = id, Name = "file_write", Input = input, IsApproved = true },
+    };
+
+    private async Task<List<FunctionCallContent>> StreamCallsAsync(IEnumerable<StreamingMessageResponse> chunks)
+    {
+        _mockGenerator.GenerateStreamingMessageAsync(Arg.Any<MessageGenerationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(chunks.ToAsyncEnumerable());
+        var calls = new List<FunctionCallContent>();
+        await foreach (var update in _adapter.GetStreamingResponseAsync(
+            [new ChatMessage(ChatRole.User, "x")], cancellationToken: TestContext.Current.CancellationToken))
+        {
+            calls.AddRange(update.Contents.OfType<FunctionCallContent>());
+        }
+
+        return calls;
+    }
+
     [Fact]
     public async Task GetStreamingResponseAsync_ToolCallSequence_EmitsCompleteFunctionCall()
     {
