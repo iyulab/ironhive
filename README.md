@@ -18,6 +18,8 @@
 
 **IronHive**는 기업용 AI 애플리케이션을 위한 .NET 10 파이프라인 프레임워크입니다. `HiveServiceBuilder` 로 멀티 Provider LLM(OpenAI · Anthropic · Google AI · OpenAI 호환)을 등록하고, `IHiveService` 로 에이전트 · 멀티에이전트 오케스트레이션을 씁니다.
 
+배경 해설: [여러 회사의 AI 모델을 한 방식으로 부르기](https://research.iyulab.com/technology/ironhive/) ([English](https://research.iyulab.com/en/technology/ironhive/))
+
 ## 주요 기능
 
 - **멀티 Provider LLM** — OpenAI, Anthropic, Google AI (Gemini/Vertex AI), OpenAI Compatible (Ollama, LM Studio, GPUStack 등). `HiveServiceBuilder` 에 이름을 붙여 등록한다: `AddOpenAIProviders` · `AddAnthropicProviders` · `AddGoogleAIProviders` · `AddVertexAIProviders` · `AddOpenAICompatibleProviders` · `AddGpuStackProviders`(각 provider 패키지). 마지막 인자 `…ServiceType` 플래그(기본 `All`)로 등록할 서비스(모델 목록·메시지·임베딩·이미지·오디오 등)를 고른다. 에이전트는 `hive.CreateAgentFrom(cfg => …)` · `CreateAgentFromYaml(yaml)`([docs/AGENTS.md](docs/AGENTS.md))
