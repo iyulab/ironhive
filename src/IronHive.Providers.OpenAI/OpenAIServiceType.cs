@@ -22,7 +22,7 @@ public enum OpenAIServiceType
     Embeddings = 1 << 2,
 
     /// <summary>
-    /// 이미지 생성 서비스 (DALL-E)
+    /// 이미지 생성 서비스
     /// </summary>
     Images = 1 << 3,
 

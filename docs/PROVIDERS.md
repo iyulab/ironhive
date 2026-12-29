@@ -18,8 +18,8 @@ IronHive에서 지원하는 AI 프로바이더별 구현과 설정 방법입니�
 |--------|------|
 | `OpenAIMessageGenerator` | Responses API(`/v1/responses`) 구현. reasoning summary/encrypted content 지원 |
 | `OpenAIEmbeddingGenerator` | 텍스트 임베딩 |
-| `OpenAIImageGenerator` | DALL-E 이미지 생성/편집 |
-| `OpenAIAudioProcessor` | TTS (tts-1, tts-1-hd) + STT (Whisper) |
+| `OpenAIImageGenerator` | 이미지 생성/편집 |
+| `OpenAIAudioProcessor` | 음성 합성(TTS) + 음성 인식(STT) |
 | `OpenAIModelFinder` | 사용 가능한 모델 목록 조회 |
 
 `IronHive.Providers.OpenAI`는 **Responses API**(`POST /v1/responses`)만 사용한다. Chat Completions(`POST /v1/chat/completions`) — 아래 `IronHive.Providers.OpenAI.Compatible` 패키지를 사용한다.
@@ -142,9 +142,9 @@ gpt-5 이하 행은 2026-09-17, gpt-6 행은 2026-11-19 `POST /v1/responses` 값
 - Function Calling (도구 호출)
 - 스트리밍
 - 추론 노력도 (`ThinkingEffort`) 설정
-- 임베딩: `text-embedding-3-small`, `text-embedding-3-large`, `text-embedding-ada-002`
-- 이미지: DALL-E 2/3 생성 + 편집
-- 오디오: TTS (6개 음성) + Whisper STT
+- 임베딩
+- 이미지: 생성 + 편집
+- 오디오: 음성 합성(TTS) + 음성 인식(STT)
 
 ### ServiceType Flags
 
@@ -391,9 +391,9 @@ Budget 모델(Gemini 2.5)의 예산(Minimal 1,024 · Low 4,000 · Medium 10,000 
 - Function Calling
 - 스트리밍
 - 멀티모달: 텍스트, 이미지, 비디오, 오디오, 문서
-- 임베딩: `text-embedding-004` 등
-- 이미지 생성: `imagen-3.0` 등
-- 비디오 생성: `veo-2.0` 등 (비동기 폴링 방식)
+- 임베딩
+- 이미지 생성: Imagen 과 Gemini 이미지 모델
+- 비디오 생성: Veo (비동기 폴링 방식)
 
 ### ServiceType Flags
 
@@ -937,16 +937,22 @@ gemini-2.5-flash Summary → 요약 861자 · None/미설정 → 0, claude-sonne
 
 ## 프로바이더 선택 가이드
 
-| 요구사항 | 추천 |
-|----------|------|
-| 최고 성능 | OpenAI (GPT-4o), Anthropic (Claude 3.5+) |
-| 비용 효율 | OpenAI (GPT-4o-mini) |
-| 프라이버시 / 온프레미스 | Ollama, LM Studio, GPUStack |
-| 멀티모달 (이미지/비디오) | Google AI (Gemini Pro), OpenAI (GPT-4V) |
-| 긴 컨텍스트 | Anthropic (200K), Google AI (1M) |
-| 확장 사고 (Thinking) | Anthropic (Extended Thinking), Google AI (Gemini 2.0 Thinking) |
-| 임베딩 | OpenAI (text-embedding-3), Google AI (text-embedding-004) |
-| 이미지 생성 | OpenAI (DALL-E 3), Google AI (Imagen 3) |
+어떤 모델이 가장 좋은지는 이 문서가 답하지 않는다 — 모델과 값은 몇 달마다 바뀐다. 여기서는 **패키지가 무엇을 할 수 있는가**로 고른다.
+
+| 필요한 것 | OpenAI | Anthropic | Google AI | OpenAI Compatible |
+|---|---|---|---|---|
+| 메시지 (도구 · 스트림 · 구조화 출력 · 추론) | 예 | 예 | 예 | 예 |
+| 모델 목록 조회 | 예 | 예 | 예 | 예 |
+| 임베딩 | 예 | — | 예 | 예 |
+| 리랭킹 | — | — | — | 예 (`POST /rerank` 를 여는 서버) |
+| 이미지 생성 | 예 | — | 예 | 서버가 지원할 때 |
+| 음성 (합성 · 인식) | 예 | — | 예 | 서버가 지원할 때 |
+| 비디오 생성 | — | — | 예 | — |
+| 내 서버에서 실행 (데이터가 밖으로 나가지 않음) | — | — | — | 예 (Ollama · LM Studio · vLLM · llama.cpp · GPUStack) |
+
+- **한 앱에 여럿을 함께 등록할 수 있다.** 메시지는 Anthropic, 임베딩은 다른 공급자처럼 나눠 쓴다. 요청의 `Provider` 가 어디로 갈지 정한다.
+- **공급자를 바꿀 때 달라지는 것**은 [공급자별 동작 표](#공급자별-동작-표)에 있다.
+- **어느 모델이 있는지**는 모델 목록 조회로 묻는다. 컨텍스트 길이와 가격은 공급자의 문서를 본다: [OpenAI](https://developers.openai.com/api/docs/models) · [Anthropic](https://platform.claude.com/docs/en/models/overview) · [Google AI](https://ai.google.dev/gemini-api/docs/models).
 
 ---
 
