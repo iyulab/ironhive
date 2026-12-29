@@ -1,0 +1,6 @@
+<Project>
+  <!-- Each arm pins its own packages; the repository's central versions do not apply here. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

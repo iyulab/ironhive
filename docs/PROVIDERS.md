@@ -440,6 +440,72 @@ public enum GoogleAIServiceType
 
 ---
 
+## Microsoft Agent Framework 와 나란히
+
+같은 응답을 양쪽에 먹였을 때 각자를 쓰는 앱이 무엇을 받는지입니다. **2026-12-29 에 잰 결과이고 아래 판의 것입니다.**
+
+- **Agent Framework 쪽**: `Microsoft.Agents.AI` 1.29.0 · `Microsoft.Extensions.AI` 11.1.0 · `OpenAI` 2.15.0 · `Anthropic` 13.25.0 · `Google.GenAI` 2.7.0. 공급자마다 그 SDK 의 `IChatClient` 위에 에이전트를 만들었습니다.
+- **IronHive 쪽**: IronHive 0.90.0, 같은 판의 공급자 SDK.
+- **공급자의 응답은 우리가 공급자의 형식에 맞춰 적은 것입니다.** 실제 서버의 기록이 아닙니다.
+- 이 비교는 IronHive 를 만드는 쪽이 했고, Microsoft 와 제휴하거나 인증받은 것이 아닙니다. 코드는 [comparisons/agent-framework](../comparisons/agent-framework/README.md) 에 있어 그대로 다시 돌릴 수 있습니다.
+
+**둘은 양자택일이 아닙니다.** 표의 차이는 모두 에이전트 아래의 공급자 층에서 납니다. Agent Framework 의 에이전트는 받은 것을 그대로 건네고, 그 층을 `Microsoft.Extensions.AI` 와 공급자 SDK 에 맡깁니다. 에이전트를 IronHive 의 `IChatClient` 위에 올리면 다섯째 열이 됩니다. 마지막 열은 다른 칸의 Agent Framework 쪽 값을 만든 패키지입니다(재서 적었습니다).
+
+| 동작 | 공급자 | Agent Framework | IronHive | IronHive 위의 Agent Framework | 다른 칸을 만든 패키지 |
+|---|---|---|---|---|---|
+| 스트림 = 한 번에 받은 답 (텍스트 · 종료 사유 · 사용량) | 넷 모두 | 예 | 예 | 예 | — |
+| 도구 인자 | OpenAI · Anthropic · OpenAI Compatible | 온전함 · 스트림은 한 번에 | 온전함 · 스트림은 조각으로 | 온전함 · 스트림은 한 번에 | `Microsoft.Extensions.AI.OpenAI` · `Anthropic` |
+| 도구 인자 | Google AI | 온전함 · 스트림은 한 번에 | 온전함 · 스트림은 한 번에 | 온전함 · 스트림은 한 번에 | — |
+| 출력 스키마를 싣는 자리 | OpenAI | `json_schema` | `json_schema` | `json_schema` | — |
+| 출력 스키마를 싣는 자리 | Anthropic | `output_config` | `output_config` | `output_config` | — |
+| 출력 스키마를 싣는 자리 | Google AI | `responseJsonSchema` | `responseJsonSchema` | `responseJsonSchema` | — |
+| 출력 스키마를 싣는 자리 | OpenAI Compatible | `response_format` | `response_format` | `response_format` | — |
+| JSON 모드를 싣는 자리 | OpenAI | `json_object` | `json_object` | `json_object` | — |
+| JSON 모드를 싣는 자리 | Anthropic | 보내지 않음 · 응답에 알림 없음 | 시스템 지시문 | 시스템 지시문 | `Anthropic` |
+| JSON 모드를 싣는 자리 | Google AI | `responseMimeType` | `responseMimeType` | `responseMimeType` | — |
+| JSON 모드를 싣는 자리 | OpenAI Compatible | `response_format` | `response_format` | `response_format` | — |
+| 중지 문자열 | OpenAI | 보내지 않음 · 응답에 알림 없음 | 보내지 않음 — 클라이언트가 자른다 | 보내지 않음 — 클라이언트가 자른다 | `Microsoft.Extensions.AI.OpenAI` |
+| 중지 문자열 | Anthropic | `stop_sequences` | `stop_sequences` | `stop_sequences` | — |
+| 중지 문자열 | Google AI | `stopSequences` | `stopSequences` | `stopSequences` | — |
+| 중지 문자열 | OpenAI Compatible | `stop` | `stop` | `stop` | — |
+| 모델의 거절 | OpenAI | `stop` · 문구는 `ErrorContent`(Refusal)로 | `ContentFilter` · 문구는 답의 글로 | `content_filter` · 문구는 답의 글로 | `Microsoft.Extensions.AI.OpenAI` |
+| 모델의 거절 | Anthropic | `content_filter` · 문구는 답의 글로 | `ContentFilter` · 문구는 답의 글로 | `content_filter` · 문구는 답의 글로 | — |
+| 모델의 거절 | Google AI | `종료 사유 없음` · 문구는 `ErrorContent`(코드 없음)로 | `ContentFilter` · 문구 없음(공급자가 안 줌) | `content_filter` · 문구 없음(공급자가 안 줌) | `Google.GenAI` |
+| 모델의 거절 | OpenAI Compatible | 한 번에: `stop` · 문구는 `ErrorContent`(Refusal)로 / 스트림: `stop` · 문구 없음 | `ContentFilter` · 문구는 답의 글로 | `content_filter` · 문구는 답의 글로 | `Microsoft.Extensions.AI.OpenAI` |
+| 사용량 세부 | OpenAI · OpenAI Compatible | 캐시 읽기 · 추론 | 캐시 읽기 · 캐시 쓰기 · 추론 | 캐시 읽기 · 추론 · `IronHive.CacheWriteInputTokenCount` | `Microsoft.Extensions.AI.OpenAI` |
+| 사용량 세부 | Anthropic | 캐시 읽기 · 추론 · `CacheCreationInputTokens` | 캐시 읽기 · 캐시 쓰기 · 쓰기의 TTL · 추론 | 캐시 읽기 · 추론 · `IronHive.CacheWriteInputTokenCount` | `Anthropic` |
+| 사용량 세부 | Google AI | 캐시 읽기 · 추론 | 캐시 읽기 · 추론 | 캐시 읽기 · 추론 | — |
+| 추론을 받는 꼴 | OpenAI · Anthropic | 글 + 서명 | 글 + 서명 | 글 + 서명 | — |
+| 추론을 받는 꼴 | Google AI | 글 + 서명 | 글 | 글 | `Google.GenAI` |
+| 추론을 받는 꼴 | OpenAI Compatible | 글 | 글 | 글 | — |
+| 추론을 다음 요청에 되돌려 보냄 | OpenAI · Anthropic | 서명과 함께 | 서명과 함께 | 서명과 함께 | — |
+| 추론을 다음 요청에 되돌려 보냄 | Google AI | 서명과 함께 | 글만 | 글만 | `Google.GenAI` |
+| 추론을 다음 요청에 되돌려 보냄 | OpenAI Compatible | 아니오 | 아니오 | 아니오 | — |
+| 도구 호출에 붙은 추론 서명 | OpenAI · Anthropic · OpenAI Compatible | 공급자가 붙이지 않음 | 공급자가 붙이지 않음 | 공급자가 붙이지 않음 | — |
+| 도구 호출에 붙은 추론 서명 | Google AI | 되돌려 보냄 | 되돌려 보냄 | 되돌려 보냄 | — |
+| 답의 글에 붙은 추론 서명 | OpenAI · Anthropic · OpenAI Compatible | 공급자가 붙이지 않음 | 공급자가 붙이지 않음 | 공급자가 붙이지 않음 | — |
+| 답의 글에 붙은 추론 서명 | Google AI | 되돌려 보냄 | 되돌려 보냄 | 되돌려 보냄 | — |
+| 끝나지 않고 닫힌 스트림 | 넷 모두 | 예외 없이 끝남 (`FinishReason` 없음) | `ProviderResponseException` | `ProviderResponseException` | `Microsoft.Extensions.AI.OpenAI` · `Anthropic` · `Google.GenAI` |
+
+**IronHive 의 공급자 층이 더 해 주는 것**
+- 끝나지 않고 닫힌 스트림을 넷 모두에서 예외로 알립니다. 다른 쪽에서는 비어 있는 `FinishReason` 으로 구분합니다.
+- 거절을 넷 모두 `ContentFilter` 로 맞춥니다. 다른 쪽에서는 공급자마다 꼴이 다르므로 `ErrorContent` 와 종료 사유를 함께 봅니다.
+- Anthropic 의 JSON 모드를 지시문으로, OpenAI Responses 의 중지 문자열을 클라이언트에서 자르는 것으로 대신합니다.
+- 캐시에 쓴 토큰을 공급자와 무관하게 같은 필드로 줍니다. `IChatClient` 로 건널 때는 그 자리가 없어 `IronHive.CacheWriteInputTokenCount` 키로 갑니다.
+- 도구 인자를 쓰이는 동안 조각으로 줍니다. `IChatClient` 위에서는 한 번에 옵니다.
+
+**Agent Framework 쪽이 더 하는 것**
+- Gemini 의 추론 조각에 서명이 붙어 오면 보관해 되돌려 보냅니다. IronHive 는 글만 보냅니다. 도구 호출과 답의 글에 붙은 서명은 양쪽 모두 되돌려 보냅니다.
+- 세션 · 워크플로 · 호스팅 통합은 재지 않았습니다. 그쪽의 폭이 넓습니다.
+
+**읽을 때 알아 둘 것**
+- 공급자를 바꿀 때 고치는 줄은 양쪽이 같습니다: 패키지 참조, `using`, 만드는 식, 모델 이름([Wiring.cs](../comparisons/agent-framework/Wiring.cs)).
+- `Microsoft.Agents.AI.Anthropic` 1.29.0 은 Anthropic SDK 12 로 지어져 있어, 13 을 쓰는 이 표에서는 SDK 자신의 `AsIChatClient` 를 썼습니다. 그 패키지가 요구하는 판(`Microsoft.Extensions.AI` 11.0.1 · Anthropic 12.53.0)으로 돌리면 세 칸이 달라집니다: OpenAI 의 한 번에 받은 답과 그 거절에 종료 사유가 없고, Anthropic 의 추론 토큰이 없습니다.
+- Google 의 거절 칸에서 `ErrorContent` 의 문구는 비어 있습니다. 막힌 까닭은 원시 응답에만 있고, IronHive 도 까닭을 주지 않습니다.
+- 끊김은 연결이 조용히 닫힌 경우입니다. TCP 오류로 끊긴 경우는 재지 않았습니다.
+
+---
+
 ## 공급자가 한 일을 응답이 알린다 — 종료 사유 · 경고 · 병렬 호출 제어
 
 - **종료 사유는 호출자가 다르게 대응하는 경우를 서로 구분한다.** Anthropic `pause_turn` 은 `Paused`(턴이 끝나지 않았다 — 응답을 그대로 다시 보내야 이어진다. 메시지 루프는 이어 가지 않고 이 사유로 턴을 끝낸다), `refusal` 은 `ContentFilter`(OpenAI · OpenAI 호환의 `refusal` 필드도 같고, 거절 문구는 답의 텍스트로 온다), `model_context_window_exceeded` 는 `ContextExceeded`(출력 한도를 올려서는 풀리지 않고 컨텍스트를 줄여야 한다). 알 수 없는 값은 `null` 이며 위 어느 것도 아니다. M.E.AI 어댑터에서 `ContextExceeded` 는 `ChatFinishReason.Length`, `Paused` 는 `new ChatFinishReason("pause_turn")` 이다.

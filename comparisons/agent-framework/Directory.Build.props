@@ -1,0 +1,9 @@
+<Project>
+  <!-- Arm: which side is measured. Each arm restores its own graph, so neither side runs on the other's SDK versions. -->
+  <PropertyGroup>
+    <Arm Condition="'$(Arm)' == ''">maf</Arm>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj/$(Arm)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)bin/$(Arm)/</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);$(MSBuildThisFileDirectory)obj/**;$(MSBuildThisFileDirectory)bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

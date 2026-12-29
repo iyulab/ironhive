@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Comparison only: not in the solution, never packed, never referenced by the packages. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>$(NoWarn);OPENAI001;MEAI001;MAAI001</NoWarn>
+    <IronHiveVersion Condition="'$(IronHiveVersion)' == ''">0.90.0</IronHiveVersion>
+    <RestoreAdditionalProjectSources Condition="'$(IronHiveFeed)' != ''">$(IronHiveFeed)</RestoreAdditionalProjectSources>
+    <DefineConstants Condition="'$(Arm)' != 'ironhive'">$(DefineConstants);AGENT_FRAMEWORK</DefineConstants>
+    <DefineConstants Condition="'$(Arm)' == 'ironhive' or '$(Arm)' == 'together'">$(DefineConstants);IRONHIVE</DefineConstants>
+    <DefineConstants Condition="'$(Arm)' == 'maf-latest'">$(DefineConstants);LATEST</DefineConstants>
+    <DefineConstants Condition="'$(Arm)' == 'together'">$(DefineConstants);TOGETHER</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(Arm)' == 'maf' or '$(Arm)' == 'maf-latest'">
+    <PackageReference Include="Microsoft.Agents.AI.OpenAI" Version="1.29.0" />
+    <PackageReference Include="Microsoft.Agents.AI.Anthropic" Version="1.29.0" Condition="'$(Arm)' == 'maf'" />
+    <PackageReference Include="Google.GenAI" Version="2.7.0" />
+  </ItemGroup>
+  <!-- maf-latest: the newest vendor SDKs and M.E.AI over the same Agent Framework, the way a user who updates gets it. -->
+  <ItemGroup Condition="'$(Arm)' == 'maf-latest'">
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
+    <PackageReference Include="Anthropic" Version="13.25.0" />
+  </ItemGroup>
+  <!-- The same newest vendor SDKs as maf-latest. Without the last two lines IronHive restores the versions it was built with. -->
+  <ItemGroup Condition="'$(Arm)' == 'ironhive' or '$(Arm)' == 'together'">
+    <PackageReference Include="IronHive.Providers.OpenAI" Version="$(IronHiveVersion)" />
+    <PackageReference Include="IronHive.Providers.OpenAI.Compatible" Version="$(IronHiveVersion)" />
+    <PackageReference Include="IronHive.Providers.Anthropic" Version="$(IronHiveVersion)" />
+    <PackageReference Include="IronHive.Providers.GoogleAI" Version="$(IronHiveVersion)" />
+    <PackageReference Include="Anthropic" Version="13.25.0" />
+    <PackageReference Include="Google.GenAI" Version="2.7.0" />
+  </ItemGroup>
+  <!-- together: Agent Framework agents over IronHive's IChatClient. -->
+  <ItemGroup Condition="'$(Arm)' == 'together'">
+    <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
+    <PackageReference Include="IronHive.Extensions.AI" Version="$(IronHiveVersion)" />
+  </ItemGroup>
+</Project>

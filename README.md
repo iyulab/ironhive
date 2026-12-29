@@ -57,7 +57,7 @@
 - ** 로컬 추론 루프** — [lm-supply](https://github.com/iyulab/lm-supply)로 LLM 생성·임베딩·리랭킹·OCR까지 GGUF/ONNX 백엔드로 순수 .NET에서 실행합니다. 클라우드 계정이나 네트워크 연결 없이도 에이전트 루프 전체가 동작합니다.
 - **RAG 는 같은 생태계의 전용 스택으로** — 문서 처리([FileFlux](https://github.com/iyulab/FileFlux)/[WebFlux](https://github.com/iyulab/WebFlux))부터 하이브리드 검색([FluxIndex](https://github.com/iyulab/FluxIndex))까지 같은 .NET 생태계 패키지로 구성합니다.
 
-둘은 함께 쓸 수 있습니다 — IronHive 의 생성기는 `ChatClientAdapter` 로 `IChatClient` 가 되므로 Agent Framework 의 에이전트가 그 위에서 돕니다. 호스팅 통합이나 내구성 있는 워크플로가 먼저라면 Agent Framework 를, 여러 공급자를 바꿔 가며 같은 동작을 얻는 것이 먼저라면 IronHive 를 고르십시오.
+둘은 함께 쓸 수 있습니다 — IronHive 의 생성기는 `ChatClientAdapter` 로 `IChatClient` 가 되므로 Agent Framework 의 에이전트가 그 위에서 돕니다. 호스팅 통합이나 내구성 있는 워크플로가 먼저라면 Agent Framework 를, 여러 공급자를 바꿔 가며 같은 동작을 얻는 것이 먼저라면 IronHive 를 고르십시오. 같은 응답을 먹였을 때 무엇이 다른지는 [표](docs/PROVIDERS.md#microsoft-agent-framework-와-나란히)에 있습니다.
 
 ## 설치
 
