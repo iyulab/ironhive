@@ -3,6 +3,11 @@
 All notable changes to IronHive are documented here. Pre-1.0 (0.x): breaking
 changes are expected and used freely for structural correctness.
 
+## Unreleased
+
+### Dependencies
+- Re-pinned `Anthropic` 13.21.0 -> 13.25.0, `Google.GenAI` 2.2.0 -> 2.7.0, `ModelContextProtocol` 2.4.1 -> 2.5.0, `Markdig` 1.6.0 -> 1.8.0, `Tomlyn` 2.11.1 -> 2.11.6, `JsonSchema.Net` 9.7.1 -> 9.7.3.
+
 ## 0.90.0 — 2026-12-27
 
 ### Changed
