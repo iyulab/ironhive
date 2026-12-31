@@ -190,6 +190,10 @@ public class DocsSnippetCompileTests
 
     public static TheoryData<string> CheckedDocuments() => new(Checked);
 
+    public static TheoryData<string> PastedPrograms() => new(Snippets
+        .Where(s => s.Code.Contains("using IronHive.", StringComparison.Ordinal) && s.Code.Contains("new HiveServiceBuilder()", StringComparison.Ordinal))
+        .Select(s => s.Key));
+
     [Theory]
     [MemberData(nameof(Blocks))]
     public void DocsBlock_Compiles(string key)
@@ -204,13 +208,15 @@ public class DocsSnippetCompileTests
     }
 
     /// <summary>
-    /// The README's first program is what a reader pastes into a new console project, so it compiles with the usings it
-    /// writes itself plus the ones the SDK adds (ImplicitUsings) - the other blocks are read with every package's usings.
+    /// A block that writes its own IronHive usings and builds a hive service is a program a reader pastes into a new console
+    /// project, so it compiles with those usings plus the ones the SDK adds (ImplicitUsings) - the other blocks are read with
+    /// every package's usings. The registration methods live in <c>IronHive.Abstractions</c>, whichever package they come from.
     /// </summary>
-    [Fact]
-    public void ReadmeQuickStart_CompilesAsPasted()
+    [Theory]
+    [MemberData(nameof(PastedPrograms))]
+    public void QuickStart_CompilesAsPasted(string key)
     {
-        var quickStart = Snippets.First(s => s.File == "README.md" && s.Code.Contains("new HiveServiceBuilder()", StringComparison.Ordinal));
+        var quickStart = Snippets.Single(s => s.Key == key);
         var asPasted = new SnippetCompiler(References)
         {
             Usings =
@@ -233,6 +239,7 @@ public class DocsSnippetCompileTests
     {
         Assert.True(Snippets.Count(s => s.File == "README.md") >= 4, "expected the README's C# blocks");
         Fragments.ShouldMatch([.. Snippets], atLeast: 202);
+        Assert.True(PastedPrograms().Count >= 4, "expected the quick starts of the README, both setup guides and the skill");
     }
 
     /// <summary>

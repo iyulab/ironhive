@@ -13,6 +13,7 @@ dotnet add package IronHive.Providers.OpenAI.Compatible  # Ollama, LM Studio, vL
 ## Standalone (no DI)
 
 ```csharp
+using IronHive.Abstractions;
 using IronHive.Core;
 using IronHive.Providers.OpenAI;
 

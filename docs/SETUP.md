@@ -6,7 +6,7 @@ IronHive 초기 설정 및 DI 통합 방법입니다.
 
 ```bash
 dotnet add package IronHive.Core
-dotnet add package IronHive.Providers.OpenAI    # 또는 Anthropic, GoogleAI 등
+dotnet add package IronHive.Providers.OpenAI    # 쓰는 프로바이더마다 하나 — Anthropic, GoogleAI 등
 ```
 
 ---
@@ -18,7 +18,9 @@ dotnet add package IronHive.Providers.OpenAI    # 또는 Anthropic, GoogleAI 등
 ### 기본 패턴
 
 ```csharp
+using IronHive.Abstractions;
 using IronHive.Core;
+using IronHive.Providers.Anthropic;
 using IronHive.Providers.OpenAI;
 
 var hive = new HiveServiceBuilder()
@@ -45,7 +47,7 @@ var hive = new HiveServiceBuilder()
 
 ## 프로바이더 등록 편의 메서드
 
-각 프로바이더 패키지는 모든 서비스를 한 번에 등록하는 확장 메서드를 제공합니다:
+각 프로바이더 패키지는 모든 서비스를 한 번에 등록하는 확장 메서드를 제공합니다. 어느 패키지에 있든 네임스페이스는 `IronHive.Abstractions` 입니다(`using IronHive.Abstractions;`):
 
 ```csharp
 // OpenAI (Messages + Embeddings + Images + Audio + Models)

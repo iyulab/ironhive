@@ -5,6 +5,9 @@ changes are expected and used freely for structural correctness.
 
 ## Unreleased
 
+### Fixed
+- The first example of the setup guide and of the agent skill compiles as pasted: it lacked `using IronHive.Abstractions;`, the namespace of every `Add…Providers` method.
+
 ### Dependencies
 - Re-pinned `Anthropic` 13.21.0 -> 13.25.0, `Google.GenAI` 2.2.0 -> 2.7.0, `ModelContextProtocol` 2.4.1 -> 2.5.0, `Markdig` 1.6.0 -> 1.8.0, `Tomlyn` 2.11.1 -> 2.11.6, `JsonSchema.Net` 9.7.1 -> 9.7.3.
 

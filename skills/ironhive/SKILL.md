@@ -27,7 +27,9 @@ A .NET 10 AI pipeline framework built on a **Named Registry + Builder** pattern.
 ## Minimal Example
 
 ```csharp
+using IronHive.Abstractions;
 using IronHive.Core;
+using IronHive.Core.Agent;
 using IronHive.Providers.OpenAI;
 
 var hive = new HiveServiceBuilder()
